@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { publishFeed, readFeedManifest, writeFeedManifest } from '../lib/feed.js';
+import { spawnSync } from 'node:child_process';
+import { promoteFeed, publishFeed, readFeedManifest, writeFeedManifest } from '../lib/feed.js';
 
 test('rewriting a feed preserves numeric schema versions and string commit identifiers', t => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'nestled-feed-yaml-'));
@@ -43,7 +44,7 @@ test('feed-publish holds back a patch-delivery record that has no patch', t => {
     '2026-07-01-stale': 'delivery: code-patch\npatchOmitted: No change matches this note.\n',
     '2026-07-01-hybrid': 'delivery: hybrid\npackageReleases:\n  - name: "@nestledjs/forms"\n    targetVersion: 1.0.0\n',
   });
-  fs.writeFileSync(path.join(root, 'patches', '2026-07-01-docs.diff'), 'diff --git a/AGENTS.md b/AGENTS.md\n');
+  fs.writeFileSync(path.join(root, 'patches', '2026-07-01-docs.diff'), 'diff --git a/docs/guide.md b/docs/guide.md\n');
 
   const all = publishFeed(config, { dryRun: true }, root);
   assert.equal(all.dryRun, true);
@@ -155,4 +156,172 @@ test('feed-publish carries agentHints and skipIf into the manifest entry', t => 
   const empty = notes.find((note) => note.id === '2026-07-01-empty');
   assert.equal('skipIf' in empty, false);
   assert.equal('agentHints' in empty, false);
+});
+
+// --- public-content guard -----------------------------------------------------------------
+
+function guardRecord(root, id, { intent = 'Do it.', patch = `diff --git a/docs/${id}.md b/docs/${id}.md\n` } = {}) {
+  fs.writeFileSync(path.join(root, 'patches', `${id}.diff`), patch);
+  fs.writeFileSync(
+    path.join(root, 'upgrades', `${id}.yaml`),
+    `id: ${id}\ntitle: ${id}\nintent: ${intent}\ndelivery: code-patch\npatch:\n  path: patches/${id}.diff\n`,
+  );
+}
+
+const feedFiles = (root) => fs.readdirSync(path.join(root, 'template', '.nestled-upgrades'));
+
+test('feed-publish refuses a note matching a deny term, in a dry run too, and writes nothing', t => {
+  const { root, config } = feedFixture(t, {});
+  guardRecord(root, '2026-11-01-fix', { intent: 'Fix the bug seen on Example-App.' });
+  const guarded = { ...config, publicContent: { denyTerms: ['example-app'] } };
+  for (const dryRun of [true, false]) {
+    const result = publishFeed(guarded, { dryRun, env: {}, allowIdentifying: true }, root);
+    assert.equal(result.published, false);
+    assert.match(result.reason, /public-content guard/);
+    assert.equal(result.guard.findings.length, 1);
+    const [finding] = result.guard.findings;
+    assert.equal(finding.path, '.nestled-upgrades/manifest.yaml');
+    assert.equal(finding.kind, 'deny-term');
+    assert.equal(finding.match, 'Exa…');
+    assert.ok(finding.line > 0);
+  }
+  assert.deepEqual(feedFiles(root), []);
+});
+
+test('feed-publish refuses terms from NESTLED_PUBLIC_TERMS inside a patch', t => {
+  const { root, config } = feedFixture(t, {});
+  guardRecord(root, '2026-11-02-fix', {
+    patch: 'diff --git a/docs/a.md b/docs/a.md\n--- a/docs/a.md\n+++ b/docs/a.md\n@@ -1 +1 @@\n-old\n+hosted at project-a.example.com\n',
+  });
+  const result = publishFeed(config, { env: { NESTLED_PUBLIC_TERMS: '# private list\nproject-a\\.example\nreview:something-else\n' } }, root);
+  assert.equal(result.published, false);
+  assert.deepEqual(result.guard.findings, [
+    { path: '.nestled-upgrades/patches/2026-11-02-fix.diff', line: 6, kind: 'deny-term', match: 'pro…' },
+  ]);
+  assert.deepEqual(feedFiles(root), []);
+});
+
+test('feed-publish refuses a patch that touches a never-public path or carries a hosting identifier', t => {
+  const { root, config } = feedFixture(t, {});
+  guardRecord(root, '2026-11-03-old', { patch: 'diff --git a/agents/pipeline-config.md b/agents/pipeline-config.md\n+notes\n' });
+  guardRecord(root, '2026-11-03-ids', { patch: 'diff --git a/docs/a.md b/docs/a.md\n+environment_id: 0a1b2c3d-1111-4222-8333-444455556666\n' });
+  const result = publishFeed(config, { env: {} }, root);
+  assert.equal(result.published, false);
+  const kinds = result.guard.findings.map((finding) => `${finding.kind} ${finding.path}`).sort();
+  assert.deepEqual(kinds, [
+    'excluded-path .nestled-upgrades/patches/2026-11-03-old.diff (touches agents/pipeline-config.md)',
+    'hosting-identifier .nestled-upgrades/patches/2026-11-03-ids.diff',
+  ]);
+  assert.deepEqual(feedFiles(root), []);
+});
+
+test('feed-publish reports the guard as off when no terms are configured', t => {
+  const { root, config } = feedFixture(t, {});
+  guardRecord(root, '2026-11-04-fix');
+  const result = publishFeed(config, { dryRun: true, env: {} }, root);
+  assert.equal(result.dryRun, true);
+  assert.deepEqual(result.notes, ['2026-11-04-fix']);
+  assert.match(result.guard.warning, /no deny terms are configured/);
+});
+
+// --- public-content guard: review follow-ups -------------------------------------------------
+
+function gitIn(cwd, args, input) {
+  const result = spawnSync('git', args, { cwd, encoding: 'utf8', input });
+  assert.equal(result.status, 0, result.stderr || result.stdout);
+  return result.stdout.trim();
+}
+
+function gitFeedFixture(t) {
+  const fixture = feedFixture(t, {});
+  const template = path.join(fixture.root, 'template');
+  gitIn(template, ['init', '-q']);
+  gitIn(template, ['config', 'user.email', 'test@example.com']);
+  gitIn(template, ['config', 'user.name', 'Test User']);
+  gitIn(template, ['config', 'commit.gpgsign', 'false']);
+  fs.writeFileSync(path.join(template, 'README.md'), 'template\n');
+  gitIn(template, ['add', '-A']);
+  gitIn(template, ['commit', '-qm', 'initial']);
+  return { ...fixture, template };
+}
+
+test('feed-publish commits only the manifest and the patches it wrote', t => {
+  const { root, config, template } = gitFeedFixture(t);
+  guardRecord(root, '2026-11-05-fix');
+  // Unscanned files: one lying in the feed directory, one the operator already staged elsewhere.
+  fs.writeFileSync(path.join(template, '.nestled-upgrades', 'stray.txt'), 'not scanned\n');
+  fs.writeFileSync(path.join(template, 'other.txt'), 'staged by hand\n');
+  gitIn(template, ['add', 'other.txt']);
+
+  const result = publishFeed(config, { env: {} }, root);
+  assert.equal(result.published, true);
+  assert.equal(result.commit.committed, true);
+  const committed = gitIn(template, ['show', '--name-only', '--format=', 'HEAD']).split('\n').sort();
+  assert.deepEqual(committed, ['.nestled-upgrades/manifest.yaml', '.nestled-upgrades/patches/2026-11-05-fix.diff']);
+  const status = gitIn(template, ['status', '--porcelain']);
+  assert.match(status, /^A {2}other\.txt$/m);
+  assert.match(status, /^\?\? \.nestled-upgrades\/stray\.txt$/m);
+});
+
+test('feed-promote scans the manifest it rewrites and refuses on a match', t => {
+  const { root, config, template } = gitFeedFixture(t);
+  writeFeedManifest(config, {
+    schemaVersion: 1,
+    channels: { canary: '2026.11.1' },
+    releases: [{ id: '2026.11.1', title: 'Fixes for Example-App', notes: [] }],
+  }, root);
+  const before = fs.readFileSync(path.join(template, '.nestled-upgrades', 'manifest.yaml'), 'utf8');
+  const result = promoteFeed({ ...config, publicContent: { denyTerms: ['example-app'] } }, { env: {} }, root);
+  assert.equal(result.promoted, false);
+  assert.match(result.reason, /public-content guard/);
+  assert.equal(result.guard.findings[0].match, 'Exa…');
+  assert.equal(fs.readFileSync(path.join(template, '.nestled-upgrades', 'manifest.yaml'), 'utf8'), before);
+  assert.equal(gitIn(template, ['rev-list', '--count', 'HEAD']), '1');
+
+  const clean = promoteFeed(config, { env: {} }, root);
+  assert.equal(clean.promoted, true);
+  assert.deepEqual(gitIn(template, ['show', '--name-only', '--format=', 'HEAD']).split('\n'), ['.nestled-upgrades/manifest.yaml']);
+});
+
+function binaryPatch(file, blob) {
+  return `diff --git a/${file} b/${file}\nnew file mode 100644\nindex 0000000000000000000000000000000000000000..${blob}\nGIT binary patch\nliteral 4\nLcmZ?wbYcJi00RI6\n\nliteral 0\nHcmV?d00001\n\n`;
+}
+
+test('feed-publish refuses a binary hunk unless it is an image whose raw bytes scan clean', t => {
+  const { root, config, template } = gitFeedFixture(t);
+  const store = (bytes) => gitIn(template, ['hash-object', '-w', '--stdin'], bytes);
+  const cleanBlob = store('\x89PNG plain image bytes');
+  const leakyBlob = store('\x89PNG\0\0tEXtAuthor\0made for example-app\0');
+  const guarded = { ...config, publicContent: { denyTerms: ['example-app'] } };
+
+  guardRecord(root, '2026-11-06-clean', { patch: binaryPatch('assets/logo.png', cleanBlob) });
+  assert.equal(publishFeed(guarded, { dryRun: true, env: {} }, root).dryRun, true);
+
+  guardRecord(root, '2026-11-06-leaky', { patch: binaryPatch('assets/icon.png', leakyBlob) });
+  const leaky = publishFeed(guarded, { dryRun: true, env: {} }, root);
+  assert.equal(leaky.published, false);
+  assert.deepEqual(leaky.guard.findings.map((finding) => [finding.path, finding.line, finding.match]), [
+    ['.nestled-upgrades/patches/2026-11-06-leaky.diff (assets/icon.png)', null, 'exa…'],
+  ]);
+  fs.rmSync(path.join(root, 'upgrades', '2026-11-06-leaky.yaml'));
+
+  guardRecord(root, '2026-11-06-archive', { patch: binaryPatch('assets/bundle.zip', cleanBlob) });
+  guardRecord(root, '2026-11-06-missing', { patch: binaryPatch('assets/gone.png', 'f'.repeat(40)) });
+  const refused = publishFeed(guarded, { env: {} }, root);
+  assert.equal(refused.published, false);
+  assert.deepEqual(refused.guard.findings.map((finding) => `${finding.kind} ${finding.path}`).sort(), [
+    'binary-content .nestled-upgrades/patches/2026-11-06-archive.diff (touches assets/bundle.zip)',
+    'binary-content .nestled-upgrades/patches/2026-11-06-missing.diff (touches assets/gone.png)',
+  ]);
+  assert.deepEqual(feedFiles(root), []);
+});
+
+test('feed-publish redacts a term inside a patch path it refuses', t => {
+  const { root, config } = feedFixture(t, {});
+  guardRecord(root, '2026-11-07-old', { patch: 'diff --git "a/agents/example-app deploy.md" "b/agents/example-app deploy.md"\n+x\n' });
+  const result = publishFeed({ ...config, publicContent: { denyTerms: ['example-app'] } }, { dryRun: true, env: {} }, root);
+  assert.equal(result.published, false);
+  const paths = result.guard.findings.map((finding) => finding.path);
+  assert.ok(paths.includes('.nestled-upgrades/patches/2026-11-07-old.diff (touches agents/exa… deploy.md)'), paths.join('\n'));
+  assert.ok(paths.every((shown) => !/example-app/i.test(shown)));
 });

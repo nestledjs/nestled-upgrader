@@ -1071,7 +1071,7 @@ test('a single note in a range keeps the whole range as its patch', () => {
 
 test('notes sharing a range each get only the paths their affectedPaths declare', () => {
   const { root, template, config } = syncFixture({
-    'AGENTS.md': 'one\n',
+    'CONTRIBUTING.md': 'one\n',
     'apps/api/src/auth/session.ts': 'a\n',
     'libs/forms/src/index.ts': 'a\n',
     'libs/forms/src/deep/other.ts': 'a\n',
@@ -1080,13 +1080,13 @@ test('notes sharing a range each get only the paths their affectedPaths declare'
   });
   git(template, ['mv', 'apps/web/old-name.ts', 'apps/web/new-name.ts']);
   commitTemplate(template, {
-    'AGENTS.md': 'two\n',
+    'CONTRIBUTING.md': 'two\n',
     'apps/api/src/auth/session.ts': 'b\n',
     'libs/forms/src/index.ts': 'b\n',
     'libs/forms/src/deep/other.ts': 'b\n',
     'tools/script.sh': 'b\n',
     [`${NOTES}/2026-06-01-big.yaml`]: noteYaml('2026-06-01-big', ['apps/api/**', 'libs/*/src/index.ts', 'apps/web/new-name.ts']),
-    [`${NOTES}/2026-06-01-small.yaml`]: noteYaml('2026-06-01-small', ['./AGENTS.md']),
+    [`${NOTES}/2026-06-01-small.yaml`]: noteYaml('2026-06-01-small', ['./CONTRIBUTING.md']),
   }, 'release');
   const result = syncTemplate(config, root);
   assert.equal(result.created, true);
@@ -1099,11 +1099,11 @@ test('notes sharing a range each get only the paths their affectedPaths declare'
   // A rename travels whole when the note claims either side.
   assert.match(big, /rename from apps\/web\/old-name\.ts/);
   assert.match(big, /rename to apps\/web\/new-name\.ts/);
-  assert.doesNotMatch(big, /AGENTS\.md/);
+  assert.doesNotMatch(big, /CONTRIBUTING\.md/);
   assert.doesNotMatch(big, /upgrade-notes/);
 
   const small = fs.readFileSync(path.join(root, 'patches', '2026-06-01-small.diff'), 'utf8');
-  assert.match(small, /AGENTS\.md/);
+  assert.match(small, /CONTRIBUTING\.md/);
   assert.doesNotMatch(small, /apps\//);
   assert.doesNotMatch(small, /libs\//);
 
@@ -1119,10 +1119,10 @@ test('notes sharing a range each get only the paths their affectedPaths declare'
 });
 
 test('a note whose share of a multi-note range is empty is recorded without a patch', () => {
-  const { root, template, config } = syncFixture({ 'AGENTS.md': 'one\n' });
+  const { root, template, config } = syncFixture({ 'CONTRIBUTING.md': 'one\n' });
   commitTemplate(template, {
-    'AGENTS.md': 'two\n',
-    [`${NOTES}/2026-07-01-docs.yaml`]: noteYaml('2026-07-01-docs', ['AGENTS.md']),
+    'CONTRIBUTING.md': 'two\n',
+    [`${NOTES}/2026-07-01-docs.yaml`]: noteYaml('2026-07-01-docs', ['CONTRIBUTING.md']),
     [`${NOTES}/2026-07-01-stale.yaml`]: noteYaml('2026-07-01-stale', ['apps/api/**']),
   }, 'two notes');
   const result = syncTemplate(config, root);
@@ -3371,11 +3371,11 @@ test('notes sharing a range never ship the same path twice, so their patches app
 });
 
 test('a note whose every claimed path ships in an earlier note is recorded without a patch, saying where', () => {
-  const { root, template, config } = syncFixture({ 'AGENTS.md': 'one\n' });
+  const { root, template, config } = syncFixture({ 'CONTRIBUTING.md': 'one\n' });
   commitTemplate(template, {
-    'AGENTS.md': 'two\n',
-    [`${NOTES}/2026-09-02-a.yaml`]: noteYaml('2026-09-02-a', ['AGENTS.md']),
-    [`${NOTES}/2026-09-02-b.yaml`]: noteYaml('2026-09-02-b', ['AGENTS.md']),
+    'CONTRIBUTING.md': 'two\n',
+    [`${NOTES}/2026-09-02-a.yaml`]: noteYaml('2026-09-02-a', ['CONTRIBUTING.md']),
+    [`${NOTES}/2026-09-02-b.yaml`]: noteYaml('2026-09-02-b', ['CONTRIBUTING.md']),
   }, 'two notes, one file');
   syncTemplate(config, root);
   const record = loadUpgrades(root).find((upgrade) => upgrade.id === '2026-09-02-b');
@@ -3385,12 +3385,12 @@ test('a note whose every claimed path ships in an earlier note is recorded witho
 });
 
 test('a note that gives up a shared path records the owner as a prerequisite', () => {
-  const { root, template, config } = syncFixture({ 'AGENTS.md': 'one\n', 'docs/guide.md': 'one\n' });
+  const { root, template, config } = syncFixture({ 'CONTRIBUTING.md': 'one\n', 'docs/guide.md': 'one\n' });
   commitTemplate(template, {
-    'AGENTS.md': 'two\n',
+    'CONTRIBUTING.md': 'two\n',
     'docs/guide.md': 'two\n',
-    [`${NOTES}/2026-09-04-a.yaml`]: noteYaml('2026-09-04-a', ['AGENTS.md']),
-    [`${NOTES}/2026-09-04-b.yaml`]: noteYaml('2026-09-04-b', ['AGENTS.md', 'docs/guide.md']),
+    [`${NOTES}/2026-09-04-a.yaml`]: noteYaml('2026-09-04-a', ['CONTRIBUTING.md']),
+    [`${NOTES}/2026-09-04-b.yaml`]: noteYaml('2026-09-04-b', ['CONTRIBUTING.md', 'docs/guide.md']),
   }, 'shared file');
   syncTemplate(config, root);
   const record = loadUpgrades(root).find((upgrade) => upgrade.id === '2026-09-04-b');
@@ -3655,4 +3655,183 @@ test('a file one note adds and another removes keeps both notes on path scoping'
   // The importing change never ships without the helper: the whole-range diff has neither.
   assert.doesNotMatch(fs.readFileSync(path.join(root, 'patches', '2026-10-08-a.diff'), 'utf8'), /import \{ helper \}/);
   applyInOrder(template, result.from, [path.join(root, 'patches', '2026-10-08-a.diff')], ['apps/web/root.tsx']);
+});
+
+// --- public-content guard: shared exclusions and the mirror scan ---------------------------
+
+test('note patches never carry a path the promotion mirror treats as never public, and sync names those commits', () => {
+  const { root, template, config } = syncFixture({
+    'agents/pipeline-config.md': 'one\n',
+    'agents/pipeline/deploy.md': 'one\n',
+    'AGENTS.md': 'one\n',
+  });
+  // A range that only touches never-public paths creates no upgrade, but is reported per commit.
+  commitTemplate(template, { 'agents/pipeline-config.md': 'two\n' }, 'agents only');
+  const agentsOnly = syncTemplate(config, root);
+  assert.equal(agentsOnly.created, false);
+  assert.match(agentsOnly.reason, /never public/);
+  assert.deepEqual(agentsOnly.publicExcluded, [{ commit: gitOutput(template, ['rev-parse', '--short', 'HEAD']), paths: ['agents/pipeline-config.md'] }]);
+
+  commitTemplate(template, {
+    'agents/pipeline-config.md': 'project_id: 0a1b2c3d-1111-4222-8333-444455556666\n',
+    'agents/pipeline/deploy.md': 'three\n',
+    'AGENTS.md': 'two\n',
+    'README.md': 'two\n',
+    [`${NOTES}/2026-11-01-docs.yaml`]: noteYaml('2026-11-01-docs'),
+  }, 'docs with agent config alongside');
+  const result = syncTemplate(config, root);
+  assert.equal(result.created, true);
+  assert.deepEqual(result.publicExcluded.map((entry) => entry.paths), [['agents/pipeline-config.md', 'agents/pipeline/deploy.md']]);
+  const patch = fs.readFileSync(path.join(root, 'patches', '2026-11-01-docs.diff'), 'utf8');
+  assert.match(patch, /README\.md/);
+  assert.doesNotMatch(patch, /agents\//);
+  // The template's own AGENTS.md is a product file: it still reaches downstream projects.
+  assert.match(patch, /diff --git a\/AGENTS\.md b\/AGENTS\.md/);
+  const record = loadUpgrades(root).find((upgrade) => upgrade.id === '2026-11-01-docs');
+  assert.ok(!(record.affectedPaths || []).some((rel) => rel.startsWith('agents/')));
+});
+
+test('the mirror still leaves the source AGENTS.md out of the template', () => {
+  const { root, devTemplate, template, write, config } = promotionFixture();
+  write(devTemplate, 'AGENTS.md', 'dev-template agent guide\n');
+  git(devTemplate, ['add', '-A']);
+  git(devTemplate, ['commit', '-m', 'agents guide']);
+  publishDevTemplate(devTemplate);
+  const result = mirrorTemplateFromSource(config, root, { dryRun: false, env: {} });
+  assert.ok(!result.changes.some((change) => change.path === 'AGENTS.md'));
+  assert.equal(fs.existsSync(path.join(template, 'AGENTS.md')), false);
+});
+
+test('package sync scans the manifests it would write, and writes none on a match', () => {
+  const parent = fs.mkdtempSync(path.join(os.tmpdir(), 'nestled-pkg-guard-'));
+  const root = path.join(parent, 'nestled-upgrader');
+  const devTemplate = path.join(parent, 'nestled-dev-template');
+  const template = path.join(parent, 'nestled-template');
+  for (const dir of [root, devTemplate, template]) fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(devTemplate, 'package.json'), JSON.stringify({ dependencies: { next: '15.0.0' } }));
+  const original = JSON.stringify({ description: 'Starter for Example-App', dependencies: { next: '14.2.0' } });
+  fs.writeFileSync(path.join(template, 'package.json'), original);
+  fs.writeFileSync(path.join(root, 'upgrader.config.yaml'), `
+promotion:
+  source:
+    name: nestled-dev-template
+    path: ../nestled-dev-template
+template:
+  name: nestled-template
+  path: ../nestled-template
+publicContent:
+  denyTerms:
+    - example-app
+projects:
+  - name: nestled-template
+    path: ../nestled-template
+    defaultBranch: main
+    role: template-promotion
+    forkedAreas: []
+    verification: []
+`);
+  const config = loadConfig(root);
+  for (const dryRun of [true, false]) {
+    const result = syncPackagesFromPromotion(config, root, { dryRun, env: {} });
+    assert.equal(result.status, 'refused');
+    assert.deepEqual(result.guard.findings, [{ path: 'package.json', line: 2, kind: 'deny-term', match: 'Exa…' }]);
+  }
+  assert.equal(fs.readFileSync(path.join(template, 'package.json'), 'utf8'), original);
+});
+
+test('the mirror refuses to write content matching a deny term, and writes nothing', () => {
+  const { root, devTemplate, template, write } = promotionFixture();
+  write(devTemplate, 'apps/api/src/new.ts', 'export const ok = 1;\n');
+  write(devTemplate, 'apps/api/src/service.ts', 'first line\n// built for Example-App\n');
+  git(devTemplate, ['add', '-A']);
+  git(devTemplate, ['commit', '-m', 'leak']);
+  publishDevTemplate(devTemplate);
+  const config = { ...loadConfig(root), publicContent: { denyTerms: ['example-app'] } };
+
+  const dry = mirrorTemplateFromSource(config, root, { dryRun: true, env: {} });
+  assert.equal(dry.refused, true);
+  assert.deepEqual(dry.guard.findings, [{ path: 'apps/api/src/service.ts', line: 2, kind: 'deny-term', match: 'Exa…' }]);
+
+  const result = promoteTemplate(config, root, { env: {} });
+  assert.equal(result.refused, true);
+  assert.equal(fs.readFileSync(path.join(template, 'apps/api/src/service.ts'), 'utf8'), 'stale\n');
+  assert.equal(fs.existsSync(path.join(template, 'apps/api/src/new.ts')), false, 'a refusal writes no file at all');
+  const report = fs.readFileSync(path.join(root, 'reports', 'promotion-mirror.md'), 'utf8');
+  assert.match(report, /refused by the public-content guard/);
+  assert.match(report, /apps\/api\/src\/service\.ts:2 {2}deny term "Exa…"/);
+  assert.doesNotMatch(report, /example-app/i);
+});
+
+test('the mirror flags a hosting identifier with no terms configured, and warns that the guard is off', () => {
+  const { root, devTemplate, template, write, config } = promotionFixture();
+  write(devTemplate, 'infra/deploy.yaml', 'service_id: 0a1b2c3d-1111-4222-8333-444455556666\n');
+  git(devTemplate, ['add', '-A']);
+  git(devTemplate, ['commit', '-m', 'hosting id']);
+  publishDevTemplate(devTemplate);
+
+  const result = mirrorTemplateFromSource(config, root, { dryRun: false, env: {} });
+  assert.equal(result.refused, true);
+  assert.equal(result.guard.findings[0].kind, 'hosting-identifier');
+  assert.match(result.guard.warning, /no deny terms are configured/);
+  assert.equal(fs.existsSync(path.join(template, 'infra/deploy.yaml')), false);
+});
+
+test('a clean mirror still writes, and reports the guard as off when no terms are configured', () => {
+  const { root, template, config } = promotionFixture();
+  const result = mirrorTemplateFromSource(config, root, { dryRun: false, env: {} });
+  assert.equal(result.refused, false);
+  assert.match(result.guard.warning, /guard/);
+  assert.equal(fs.readFileSync(path.join(template, 'apps/api/src/service.ts'), 'utf8'), 'committed\n');
+});
+
+function treeSnapshot(dir) {
+  const files = {};
+  const walk = (current) => {
+    for (const entry of fs.readdirSync(current, { withFileTypes: true })) {
+      if (entry.name === '.git') continue;
+      const abs = path.join(current, entry.name);
+      if (entry.isDirectory()) walk(abs);
+      else files[path.relative(dir, abs)] = { bytes: fs.readFileSync(abs).toString('base64'), mode: fs.statSync(abs).mode };
+    }
+  };
+  walk(dir);
+  return files;
+}
+
+test('promoteTemplate writes nothing when only the package.json it would rewrite matches a deny term', () => {
+  const { root, devTemplate, template, write } = promotionFixture();
+  write(devTemplate, 'package.json', JSON.stringify({ dependencies: { next: '15.0.0' } }));
+  write(devTemplate, 'apps/api/src/new.ts', 'export const fresh = 1;\n');
+  git(devTemplate, ['add', '-A']);
+  git(devTemplate, ['commit', '-m', 'bump and add']);
+  publishDevTemplate(devTemplate);
+  write(template, 'package.json', JSON.stringify({ description: 'Starter for Example-App', dependencies: { next: '14.2.0' } }));
+  git(template, ['add', '-A']);
+  git(template, ['commit', '-m', 'manifest']);
+  const config = { ...loadConfig(root), publicContent: { denyTerms: ['example-app'] } };
+  const before = treeSnapshot(template);
+
+  const result = promoteTemplate(config, root, { env: {} });
+  assert.equal(result.refused, true);
+  assert.equal(result.mirror.guard.findings.length, 0, 'the mirrored files themselves are clean');
+  assert.deepEqual(result.packageSync.guard.findings.map((finding) => finding.path), ['package.json']);
+  assert.deepEqual(treeSnapshot(template), before);
+  assert.equal(gitOutput(template, ['status', '--porcelain']), '');
+  assert.match(fs.readFileSync(path.join(root, 'reports', 'promotion-mirror.md'), 'utf8'), /refused by the public-content guard/);
+});
+
+test('promoteTemplate writes the mirror and the manifests when nothing matches', () => {
+  const { root, devTemplate, template, write } = promotionFixture();
+  write(devTemplate, 'package.json', JSON.stringify({ dependencies: { next: '15.0.0' } }));
+  git(devTemplate, ['add', '-A']);
+  git(devTemplate, ['commit', '-m', 'bump']);
+  publishDevTemplate(devTemplate);
+  write(template, 'package.json', JSON.stringify({ dependencies: { next: '14.2.0' } }));
+  git(template, ['add', '-A']);
+  git(template, ['commit', '-m', 'manifest']);
+  const config = { ...loadConfig(root), publicContent: { denyTerms: ['example-app'] } };
+  const result = promoteTemplate(config, root, { env: {} });
+  assert.equal(result.refused, false);
+  assert.equal(fs.readFileSync(path.join(template, 'apps/api/src/service.ts'), 'utf8'), 'committed\n');
+  assert.equal(JSON.parse(fs.readFileSync(path.join(template, 'package.json'), 'utf8')).dependencies.next, '15.0.0');
 });

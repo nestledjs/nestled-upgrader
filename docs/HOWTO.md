@@ -67,6 +67,59 @@ Because promotion mirrors dev-template's committed state, any fix must originate
 
 A note's patch is the template diff across the sync range, so a commit to something only the template carries, such as its own automation config, rides into every downstream patch that shares the range. List such paths under `template.patchExcludes` in `upgrader.config.yaml`: they are left out of every note patch, and a range that touches only them creates no upgrade.
 
+### Public-content guard
+
+`nestled-template` is public, and the upgrader writes into it in these ways: the promotion mirror and its package-manifest sync, the note patches sync generates from template history, and the `.nestled-upgrades/` feed that `feed-publish` and `feed-promote` commit. All of them go through one guard.
+
+**Shared exclusions.** The dev-authoring tooling paths in `PUBLIC_EXCLUDED_PATHS` (`lib/public-content.js`) are never written: `.nestled/**`, `agents/**`, `.cursor/**`, `.agents/**`, `.opencode/**`, `.junie/**`, `.windsurf/**`, `.gemini/**`, `.codex/**`, `.ai/**`, `ai-docs/**`, `plans/**`, `tools/ai-migrations/**`. The mirror leaves them out, and every note patch leaves them out too, whatever `template.patchExcludes` says. `feed-publish` also refuses a patch, generated before this list existed, that still touches one of these paths.
+
+The baseline never moves past these paths silently. Sync lists every commit in the range that changed one, under "Excluded from downstream (public-content)", with the commit and the paths, including when that commit was the whole range and so created no upgrade.
+
+The mirror's other exclusions stay mirror-only: `AGENTS.md`, the imported-vs-embedded wiring, and the upgrade-note authoring files. `nestled-template`'s own copies of those are template-owned, so their changes still reach downstream projects in patches. The template's `AGENTS.md` is one of them.
+
+**Deny terms.** Everything to be written is scanned before it is written: before `promote-template` mirrors files or rewrites `package.json`, and before `feed-publish` or `feed-promote` writes or commits. The scan covers each mirrored file's new content and path, each package manifest, each patch, and the manifest exactly as it will be written. The feed commit stages only the manifest and the patches that run wrote. Anything else in `.nestled-upgrades/`, or already staged, stays out of the commit. Terms are operator data and stay local. Set them in any of these places (they combine):
+
+```yaml
+# upgrader.config.yaml (gitignored)
+publicContent:
+  denyTerms:
+    - example-app            # a literal, case-insensitive substring
+    - /project-[ab]\.example/ # /…/ is a case-insensitive regular expression
+    - "review: example-org"  # review-only: reported, never blocking
+  termsFile: ../private/public-terms.txt
+```
+
+- `publicContent.termsFile`, or the `NESTLED_PUBLIC_TERMS_FILE` environment variable, names a file that uses the template CI's `NESTLED_PUBLIC_TERMS` format: one case-insensitive extended regular expression per line, blank lines and `#` lines skipped, and `review:` lines review-only.
+- The `NESTLED_PUBLIC_TERMS` environment variable can hold that same text directly, so the secret the template CI uses can be reused as is.
+
+A term list that is configured but checks nothing fails closed and stops the run. That covers a missing file, a file or variable with no blocking entries (empty, or only comments and `review:` lines), and a pattern that can't be compiled. The error names the line, never the term.
+
+Patterns use the CI's dialect, POSIX ERE as `grep -iE` reads it. `/…/` entries in `denyTerms` use it too. The guard translates the supported subset and rejects anything else, so no pattern is ever compiled to something that quietly matches less than grep would:
+
+- literals, `.`, `^`, `$`, `*`, `+`, `?`, `{m,n}`, `|`, `( )`
+- bracket expressions with ranges, `^` negation, a leading `]`, and a literal backslash
+- the classes `[:alpha:]`, `[:digit:]`, `[:alnum:]`, `[:upper:]`, `[:lower:]`, `[:space:]`, `[:blank:]`, `[:punct:]`, `[:xdigit:]`, `[:cntrl:]`, `[:print:]` and `[:graph:]`
+- the word boundaries `\<` and `\>`, and GNU's `\b`, `\B`, `\w`, `\W`, `\s`, `\S` and back-references `\1`–`\9`
+
+The guard rejects equivalence classes `[=a=]`, collating symbols `[.a.]`, other classes, `` \` ``, `\'`, and escapes such as `\d`.
+
+**Encoded and binary content.** UTF-16 is decoded before the scan, recognized by its BOM or by the NUL-every-other-byte pattern. Any other binary file is scanned as its printable runs, the way `strings` reads it: ASCII runs and UTF-16LE runs of at least four characters. Matches in binary content are reported as `path (binary content)`. A binary hunk in a patch is base85 text, so scanning the patch checks nothing in it. `feed-publish` therefore refuses one unless every file in it is an image (`.png`, `.jpg`, `.jpeg`, `.gif`, `.webp`, `.ico`, `.avif`, `.bmp`) whose new blob it read from the template and scanned.
+
+**Hosting identifiers.** Separately, and with no configuration, the guard refuses a UUID keyed as a hosting project, environment, service or workspace:
+- on a line with `project_id`, `environmentId`, `SERVICE-ID` and the like
+- as a field: `"project": "<uuid>"`, `service: <uuid>`, `workspace=<uuid>`
+- as a CLI flag: `--project <uuid>`, `--environment=<uuid>`
+
+**On a match nothing is written.** The mirror writes no file, the package sync writes no manifest, and the feed writes and commits nothing. The refusal lists each match as `file:line` (line 0 means the path itself). The matched text is cut to its first three characters, both in content and wherever it appears inside a path:
+
+```
+public-content guard: refused to write to the public template. Nothing was written. 2 match(es):
+  apps/api/src/service.ts:2  deny term "Exa…"
+  .nestled-upgrades/patches/2026-11-01-fix.diff:6  hosting identifier (UUID keyed as a project/environment/service/workspace) "0a1…"
+```
+
+The command exits non-zero, and `reports/promotion-mirror.md` records the same lines under "Public-content guard". `--dry-run` runs the same scan and reports "would refuse". `--allow-identifying` does not override the guard. Fix the content in `nestled-dev-template` (or the upgrade record) and run the command again. With no deny terms configured, every run prints a warning that only the hosting-identifier check ran.
+
 ### Committing a promotion
 
 **Promotion never commits.** It writes to the `nestled-template` working tree, writes `reports/promotion-mirror.md`, and stops. Committing is a review step, not a tool step:

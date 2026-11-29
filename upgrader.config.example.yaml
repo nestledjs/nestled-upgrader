@@ -46,6 +46,21 @@ template:
 #   publicOwners: [nestledjs]   # GitHub owners whose repositories are public (default: nestledjs)
 #   issueRepo: nestledjs/nestled-dev-template
 
+# Optional but recommended: the public-content guard. Before promote-template or feed-publish
+# write to the public template, everything to be written is scanned, and a match writes nothing.
+# A UUID keyed as a hosting project/environment/service/workspace is always refused; deny terms
+# add your own names. Entries are literal, case-insensitive substrings, `/…/` for a POSIX ERE
+# (grep -E), and a `review:` prefix for report-only. termsFile (or the NESTLED_PUBLIC_TERMS_FILE
+# env var) uses the template CI's NESTLED_PUBLIC_TERMS format: one ERE per line, `#` comments,
+# `review:` lines. A configured list with no blocking entries stops the run. Keep real terms here
+# or in a private file only.
+# publicContent:
+#   denyTerms:
+#     - example-app
+#     - /project-[ab]\.example\.com/
+#     - "review: example-org"
+#   termsFile: ../private/public-terms.txt
+
 # Optional: auto-discover sibling directories as projects.
 # Repos listed here are excluded from discovery.
 discover:
