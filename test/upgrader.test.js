@@ -3783,3 +3783,55 @@ test('a clean mirror still writes, and reports the guard as off when no terms ar
   assert.match(result.guard.warning, /guard/);
   assert.equal(fs.readFileSync(path.join(template, 'apps/api/src/service.ts'), 'utf8'), 'committed\n');
 });
+
+function treeSnapshot(dir) {
+  const files = {};
+  const walk = (current) => {
+    for (const entry of fs.readdirSync(current, { withFileTypes: true })) {
+      if (entry.name === '.git') continue;
+      const abs = path.join(current, entry.name);
+      if (entry.isDirectory()) walk(abs);
+      else files[path.relative(dir, abs)] = { bytes: fs.readFileSync(abs).toString('base64'), mode: fs.statSync(abs).mode };
+    }
+  };
+  walk(dir);
+  return files;
+}
+
+test('promoteTemplate writes nothing when only the package.json it would rewrite matches a deny term', () => {
+  const { root, devTemplate, template, write } = promotionFixture();
+  write(devTemplate, 'package.json', JSON.stringify({ dependencies: { next: '15.0.0' } }));
+  write(devTemplate, 'apps/api/src/new.ts', 'export const fresh = 1;\n');
+  git(devTemplate, ['add', '-A']);
+  git(devTemplate, ['commit', '-m', 'bump and add']);
+  publishDevTemplate(devTemplate);
+  write(template, 'package.json', JSON.stringify({ description: 'Starter for Example-App', dependencies: { next: '14.2.0' } }));
+  git(template, ['add', '-A']);
+  git(template, ['commit', '-m', 'manifest']);
+  const config = { ...loadConfig(root), publicContent: { denyTerms: ['example-app'] } };
+  const before = treeSnapshot(template);
+
+  const result = promoteTemplate(config, root, { env: {} });
+  assert.equal(result.refused, true);
+  assert.equal(result.mirror.guard.findings.length, 0, 'the mirrored files themselves are clean');
+  assert.deepEqual(result.packageSync.guard.findings.map((finding) => finding.path), ['package.json']);
+  assert.deepEqual(treeSnapshot(template), before);
+  assert.equal(gitOutput(template, ['status', '--porcelain']), '');
+  assert.match(fs.readFileSync(path.join(root, 'reports', 'promotion-mirror.md'), 'utf8'), /refused by the public-content guard/);
+});
+
+test('promoteTemplate writes the mirror and the manifests when nothing matches', () => {
+  const { root, devTemplate, template, write } = promotionFixture();
+  write(devTemplate, 'package.json', JSON.stringify({ dependencies: { next: '15.0.0' } }));
+  git(devTemplate, ['add', '-A']);
+  git(devTemplate, ['commit', '-m', 'bump']);
+  publishDevTemplate(devTemplate);
+  write(template, 'package.json', JSON.stringify({ dependencies: { next: '14.2.0' } }));
+  git(template, ['add', '-A']);
+  git(template, ['commit', '-m', 'manifest']);
+  const config = { ...loadConfig(root), publicContent: { denyTerms: ['example-app'] } };
+  const result = promoteTemplate(config, root, { env: {} });
+  assert.equal(result.refused, false);
+  assert.equal(fs.readFileSync(path.join(template, 'apps/api/src/service.ts'), 'utf8'), 'committed\n');
+  assert.equal(JSON.parse(fs.readFileSync(path.join(template, 'package.json'), 'utf8')).dependencies.next, '15.0.0');
+});

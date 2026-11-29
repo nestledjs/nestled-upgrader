@@ -255,3 +255,15 @@ test('hosting identifiers keyed as JSON fields or CLI flags are flagged', () => 
   const { findings } = scanPublicContent([{ path: 'x.json', content: lines.join('\n') }], none);
   assert.deepEqual(findings.map((finding) => finding.line), [1, 2, 3, 4, 5, 6, 7]);
 });
+
+test('an interval with no lower bound reads as grep -E does', () => {
+  const [interval] = parseTermLines('ab{,3}c\n').block;
+  assert.equal(translateEre('ab{,3}c'), 'ab{0,3}c');
+  for (const text of ['ac', 'abc', 'abbbc']) assert.equal(interval.test(text), true, text);
+  assert.equal(interval.test('abbbbc'), false);
+});
+
+test('a hosting id written as separate words is flagged', () => {
+  const { findings } = scanPublicContent([{ path: 'notes.md', content: `PROJECT ID ${UUID_A}\nService  Id: ${UUID_A}\nproject idea ${UUID_A}\n` }], { block: [], review: [] });
+  assert.deepEqual(findings.map((finding) => finding.line), [1, 2]);
+});
