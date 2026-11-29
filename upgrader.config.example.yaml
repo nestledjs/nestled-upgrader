@@ -48,11 +48,12 @@ template:
 
 # Optional but recommended: the public-content guard. Before promote-template or feed-publish
 # write to the public template, everything to be written is scanned, and a match writes nothing.
-# A UUID beside project_id / environment_id / service_id / workspace_id is always refused; deny
-# terms add your own names. Entries are literal, case-insensitive substrings, `/…/` for a
-# regular expression, and a `review:` prefix for report-only. termsFile (or the
-# NESTLED_PUBLIC_TERMS_FILE env var) uses the template CI's NESTLED_PUBLIC_TERMS format: one
-# regex per line, `#` comments, `review:` lines. Keep real terms here or in a private file only.
+# A UUID keyed as a hosting project/environment/service/workspace is always refused; deny terms
+# add your own names. Entries are literal, case-insensitive substrings, `/…/` for a POSIX ERE
+# (grep -E), and a `review:` prefix for report-only. termsFile (or the NESTLED_PUBLIC_TERMS_FILE
+# env var) uses the template CI's NESTLED_PUBLIC_TERMS format: one ERE per line, `#` comments,
+# `review:` lines. A configured list with no blocking entries stops the run. Keep real terms here
+# or in a private file only.
 # publicContent:
 #   denyTerms:
 #     - example-app

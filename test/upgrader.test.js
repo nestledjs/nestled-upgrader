@@ -3659,17 +3659,18 @@ test('a file one note adds and another removes keeps both notes on path scoping'
 
 // --- public-content guard: shared exclusions and the mirror scan ---------------------------
 
-test('note patches never carry a path the promotion mirror treats as never public', () => {
+test('note patches never carry a path the promotion mirror treats as never public, and sync names those commits', () => {
   const { root, template, config } = syncFixture({
     'agents/pipeline-config.md': 'one\n',
     'agents/pipeline/deploy.md': 'one\n',
     'AGENTS.md': 'one\n',
   });
-  // A range that only touches never-public paths is not a downstream change at all.
+  // A range that only touches never-public paths creates no upgrade, but is reported per commit.
   commitTemplate(template, { 'agents/pipeline-config.md': 'two\n' }, 'agents only');
   const agentsOnly = syncTemplate(config, root);
   assert.equal(agentsOnly.created, false);
   assert.match(agentsOnly.reason, /never public/);
+  assert.deepEqual(agentsOnly.publicExcluded, [{ commit: gitOutput(template, ['rev-parse', '--short', 'HEAD']), paths: ['agents/pipeline-config.md'] }]);
 
   commitTemplate(template, {
     'agents/pipeline-config.md': 'project_id: 0a1b2c3d-1111-4222-8333-444455556666\n',
@@ -3680,12 +3681,62 @@ test('note patches never carry a path the promotion mirror treats as never publi
   }, 'docs with agent config alongside');
   const result = syncTemplate(config, root);
   assert.equal(result.created, true);
+  assert.deepEqual(result.publicExcluded.map((entry) => entry.paths), [['agents/pipeline-config.md', 'agents/pipeline/deploy.md']]);
   const patch = fs.readFileSync(path.join(root, 'patches', '2026-11-01-docs.diff'), 'utf8');
   assert.match(patch, /README\.md/);
   assert.doesNotMatch(patch, /agents\//);
-  assert.doesNotMatch(patch, /AGENTS\.md/);
+  // The template's own AGENTS.md is a product file: it still reaches downstream projects.
+  assert.match(patch, /diff --git a\/AGENTS\.md b\/AGENTS\.md/);
   const record = loadUpgrades(root).find((upgrade) => upgrade.id === '2026-11-01-docs');
   assert.ok(!(record.affectedPaths || []).some((rel) => rel.startsWith('agents/')));
+});
+
+test('the mirror still leaves the source AGENTS.md out of the template', () => {
+  const { root, devTemplate, template, write, config } = promotionFixture();
+  write(devTemplate, 'AGENTS.md', 'dev-template agent guide\n');
+  git(devTemplate, ['add', '-A']);
+  git(devTemplate, ['commit', '-m', 'agents guide']);
+  publishDevTemplate(devTemplate);
+  const result = mirrorTemplateFromSource(config, root, { dryRun: false, env: {} });
+  assert.ok(!result.changes.some((change) => change.path === 'AGENTS.md'));
+  assert.equal(fs.existsSync(path.join(template, 'AGENTS.md')), false);
+});
+
+test('package sync scans the manifests it would write, and writes none on a match', () => {
+  const parent = fs.mkdtempSync(path.join(os.tmpdir(), 'nestled-pkg-guard-'));
+  const root = path.join(parent, 'nestled-upgrader');
+  const devTemplate = path.join(parent, 'nestled-dev-template');
+  const template = path.join(parent, 'nestled-template');
+  for (const dir of [root, devTemplate, template]) fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(devTemplate, 'package.json'), JSON.stringify({ dependencies: { next: '15.0.0' } }));
+  const original = JSON.stringify({ description: 'Starter for Example-App', dependencies: { next: '14.2.0' } });
+  fs.writeFileSync(path.join(template, 'package.json'), original);
+  fs.writeFileSync(path.join(root, 'upgrader.config.yaml'), `
+promotion:
+  source:
+    name: nestled-dev-template
+    path: ../nestled-dev-template
+template:
+  name: nestled-template
+  path: ../nestled-template
+publicContent:
+  denyTerms:
+    - example-app
+projects:
+  - name: nestled-template
+    path: ../nestled-template
+    defaultBranch: main
+    role: template-promotion
+    forkedAreas: []
+    verification: []
+`);
+  const config = loadConfig(root);
+  for (const dryRun of [true, false]) {
+    const result = syncPackagesFromPromotion(config, root, { dryRun, env: {} });
+    assert.equal(result.status, 'refused');
+    assert.deepEqual(result.guard.findings, [{ path: 'package.json', line: 2, kind: 'deny-term', match: 'Exa…' }]);
+  }
+  assert.equal(fs.readFileSync(path.join(template, 'package.json'), 'utf8'), original);
 });
 
 test('the mirror refuses to write content matching a deny term, and writes nothing', () => {

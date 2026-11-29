@@ -294,3 +294,30 @@ test('feed-publish warns when the guard ran without deny terms', async (t) => {
   await main(['feed-publish', '--dry-run'], deps);
   assert.match(warn.mock.calls[0].arguments[0], /^Warning: public-content guard: no deny terms/);
 });
+
+test('sync output lists commits excluded from downstream by the public-content guard', (t) => {
+  const log = t.mock.method(console, 'log', () => {});
+  printSyncResult({
+    created: false,
+    reason: 'Template delta only touches paths that are never public.',
+    publicExcluded: [{ commit: 'abc1234', paths: ['agents/pipeline-config.md', 'agents/pipeline/deploy.md'] }]
+  });
+  const output = log.mock.calls.map((call) => call.arguments.join(' ')).join('\n');
+  assert.match(output, /Excluded from downstream \(public-content\)/);
+  assert.match(output, /abc1234: agents\/pipeline-config\.md, agents\/pipeline\/deploy\.md/);
+});
+
+test('feed-promote prints a guard refusal and fails', async (t) => {
+  const log = t.mock.method(console, 'log', () => {});
+  const { deps } = recordingDeps();
+  deps.promoteFeed = () => ({
+    promoted: false,
+    reason: 'Refusing to promote: the public-content guard matched the feed manifest. Nothing was written.',
+    guard: { refused: true, warning: null, reviews: [], findings: [{ path: '.nestled-upgrades/manifest.yaml', line: 9, kind: 'deny-term', match: 'Exa…' }] }
+  });
+  t.after(() => { process.exitCode = 0; });
+  await main(['feed-promote'], deps);
+  const output = log.mock.calls.map((call) => call.arguments.join(' ')).join('\n');
+  assert.match(output, /\.nestled-upgrades\/manifest\.yaml:9 {2}deny term "Exa…"/);
+  assert.equal(process.exitCode, 1);
+});

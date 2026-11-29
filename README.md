@@ -103,10 +103,10 @@ URLs and run history are not, and nothing the upgrader publishes should reveal t
   terms, or pass `--allow-identifying` once you've reviewed it. `--note <id>[,<id>]` publishes
   selected notes only.
 - **The public-content guard runs before `promote-template` and `feed-publish` write anything.**
-  It refuses content that matches a deny term from `publicContent.denyTerms`,
-  `publicContent.termsFile`, `NESTLED_PUBLIC_TERMS_FILE` or `NESTLED_PUBLIC_TERMS`, and a UUID
-  beside a `project_id`, `environment_id`, `service_id` or `workspace_id`. Note patches never carry
-  dev-authoring or identity paths such as `agents/**`. See
+  It also runs before `feed-promote`. It refuses content that matches a deny term from
+  `publicContent.denyTerms`, `publicContent.termsFile`, `NESTLED_PUBLIC_TERMS_FILE` or
+  `NESTLED_PUBLIC_TERMS`, and a UUID keyed as a hosting project, environment, service or
+  workspace. Note patches never carry dev-authoring paths such as `agents/**`. See
   [docs/HOWTO.md](docs/HOWTO.md#public-content-guard).
 - **`report-upstream` drafts a template issue** from template-relative facts: the release, the
   upgrade id, and your description. It applies the same check and never posts anything; it prints a

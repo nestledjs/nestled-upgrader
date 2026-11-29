@@ -13,6 +13,8 @@ import {
   parseDenyTerms,
   parseTermLines,
   patchPaths,
+  patchSections,
+  translateEre,
   publicExcludePathspecs,
   redact,
   scanPublicContent
@@ -21,10 +23,11 @@ import {
 const UUID_A = '0a1b2c3d-1111-4222-8333-444455556666';
 
 test('the shared exclusions cover dev-authoring tooling and agent pipeline config', () => {
-  for (const rel of ['agents/pipeline-config.md', 'agents/pipeline/deploy.md', '.cursor/rules/x.mdc', 'AGENTS.md', 'plans/a.md']) {
+  for (const rel of ['agents/pipeline-config.md', 'agents/pipeline/deploy.md', '.cursor/rules/x.mdc', 'plans/a.md']) {
     assert.equal(isPublicExcludedPath(rel), true, rel);
   }
-  for (const rel of ['apps/api/src/main.ts', 'docs/agents.md', 'libs/agents/index.ts', 'README.md']) {
+  // The template's own AGENTS.md is a product file downstream projects receive in patches.
+  for (const rel of ['AGENTS.md', 'apps/api/src/main.ts', 'docs/agents.md', 'libs/agents/index.ts', 'README.md']) {
     assert.equal(isPublicExcludedPath(rel), false, rel);
   }
   assert.equal(publicExcludePathspecs().length, PUBLIC_EXCLUDED_PATHS.length);
@@ -87,14 +90,15 @@ test('a scan reports file:line with the match redacted to three characters', () 
   assert.equal(redact('ab'), 'ab…');
 });
 
-test('a scan checks paths, skips binary content, and keeps review-only matches separate', () => {
+test('a scan checks paths, redacting the term in them, and keeps review-only matches separate', () => {
   const terms = parseDenyTerms(['example-app', 'review:project-a']);
   const { findings, reviews } = scanPublicContent([
     { path: 'apps/example-app/main.ts', content: 'clean\n' },
     { path: 'image.png', content: Buffer.from([0x65, 0x78, 0x00, 0x61]) },
     { path: 'notes.md', content: 'see project-a\n' }
   ], terms);
-  assert.deepEqual(findings, [{ path: 'apps/example-app/main.ts', line: 0, kind: 'deny-term', match: 'exa…' }]);
+  assert.deepEqual(findings, [{ path: 'apps/exa…/main.ts', line: 0, kind: 'deny-term', match: 'exa…' }]);
+  assert.doesNotMatch(describePublicFindings(findings).join('\n'), /example-app/);
   assert.deepEqual(reviews, [{ path: 'notes.md', line: 1, kind: 'review-term', match: 'pro…' }]);
 });
 
@@ -122,4 +126,132 @@ test('the guard warns when no terms are configured and refuses on any finding', 
   const configured = guardPublicContent([{ path: 'a.md', content: 'example-app\n' }], { publicContent: { denyTerms: ['example-app'] } }, { env: {} });
   assert.equal(configured.refused, true);
   assert.equal(configured.warning, null);
+});
+
+// --- review follow-ups ----------------------------------------------------------------------
+
+test('a term inside a path is redacted wherever the path is printed, including (touches …)', () => {
+  const config = { publicContent: { denyTerms: ['example-app'] } };
+  const guard = guardPublicContent(
+    [{ path: 'apps/example-app-site/x.ts', content: 'ok\nexample-app again\n' }],
+    config,
+    { env: {}, extraFindings: [{ path: '.nestled-upgrades/patches/fix.diff', kind: 'excluded-path', touched: 'agents/example-app.md' }] }
+  );
+  const printed = describePublicFindings(guard.findings).join('\n');
+  assert.doesNotMatch(printed, /example-app/i);
+  assert.match(printed, /\.nestled-upgrades\/patches\/fix\.diff \(touches agents\/exa…\.md\) {2}path that is never public/);
+  assert.match(printed, /apps\/exa…-site\/x\.ts:2 {2}deny term "exa…"/);
+});
+
+test('UTF-16 content is decoded before scanning, with or without a BOM', () => {
+  const terms = parseDenyTerms(['example-app']);
+  const le = Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from('one\nbuilt for example-app\n', 'utf16le')]);
+  const bare = Buffer.from('no bom here, example-app\n', 'utf16le');
+  const be = Buffer.from('xx example-app', 'utf16le');
+  be.swap16();
+  const bom = Buffer.concat([Buffer.from([0xfe, 0xff]), be]);
+  const { findings } = scanPublicContent([
+    { path: 'le.txt', content: le },
+    { path: 'bare.txt', content: bare },
+    { path: 'be.txt', content: bom }
+  ], terms);
+  assert.deepEqual(findings.map((finding) => `${finding.path}:${finding.line}`), ['le.txt:2', 'bare.txt:1', 'be.txt:1']);
+});
+
+test('other binary content is scanned as its printable runs, like strings', () => {
+  const terms = parseDenyTerms(['example-app']);
+  const png = Buffer.concat([
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0x12]),
+    Buffer.from('tEXtComment\0made for example-app'),
+    Buffer.from([0, 0, 0xff, 0x00, 0x01]),
+    Buffer.from('w\0i\0d\0e\0 \0p\0r\0o\0j\0e\0c\0t\0-\0a\0', 'latin1')
+  ]);
+  const { findings } = scanPublicContent([{ path: 'logo.png', content: png }], { ...terms, block: [...terms.block, ...parseDenyTerms(['project-a']).block] });
+  assert.deepEqual(findings.map((finding) => [finding.line, finding.match]), [[null, 'exa…'], [null, 'pro…']]);
+  assert.deepEqual(describePublicFindings(findings.slice(0, 1)), ['logo.png (binary content)  deny term "exa…"']);
+});
+
+test('patchSections reads quoted headers with C-style escapes, and ignores hunk lines', () => {
+  const patch = [
+    'diff --git "a/agents/x y.md" "b/agents/x y.md"',
+    'new file mode 100644',
+    'index 0000000..1111111',
+    '--- /dev/null',
+    '+++ "b/agents/x y.md"',
+    '@@ -0,0 +1 @@',
+    '+--- a/not-a-header.md',
+    'diff --git "a/docs/caf\\303\\251 \\"q\\".md" b/docs/plain.md',
+    'similarity index 90%',
+    'rename from "docs/caf\\303\\251 \\"q\\".md"',
+    'rename to docs/plain.md',
+    'diff --git a/assets/logo.png b/assets/logo.png',
+    'index 2222222222222222222222222222222222222222..3333333333333333333333333333333333333333 100644',
+    'GIT binary patch',
+    'literal 10',
+    'zcmV'
+  ].join('\n');
+  const sections = patchSections(patch);
+  assert.deepEqual(sections.map((section) => section.paths), [
+    ['agents/x y.md'],
+    ['docs/café "q".md', 'docs/plain.md'],
+    ['assets/logo.png']
+  ]);
+  assert.deepEqual(sections.map((section) => section.binary), [false, false, true]);
+  assert.equal(sections[2].newBlob, '3333333333333333333333333333333333333333');
+  assert.ok(patchPaths(patch).includes('agents/x y.md'));
+  assert.ok(!patchPaths(patch).includes('not-a-header.md'));
+  assert.equal(isPublicExcludedPath(patchPaths('diff --git "a/agents/x\\ty.md" "b/agents/x\\ty.md"\n')[0]), true);
+});
+
+test('a terms file that is configured but empty fails closed', (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'nestled-terms-empty-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  fs.writeFileSync(path.join(root, 'empty.txt'), '');
+  fs.writeFileSync(path.join(root, 'comments.txt'), '# only comments\n\nreview:project-a\n');
+  for (const name of ['empty.txt', 'comments.txt']) {
+    assert.throws(() => loadDenyTerms({ publicContent: { termsFile: name } }, { root, env: {} }), /publicContent\.termsFile is configured but has no blocking entries/);
+    assert.throws(() => loadDenyTerms({}, { root, env: { NESTLED_PUBLIC_TERMS_FILE: name } }), /NESTLED_PUBLIC_TERMS_FILE is configured but has no blocking entries/);
+  }
+  assert.throws(() => loadDenyTerms({}, { root, env: { NESTLED_PUBLIC_TERMS: '# nothing\n' } }), /no blocking entries/);
+});
+
+test('POSIX ERE classes and word boundaries translate to patterns that match what grep -E matches', () => {
+  const [digits, word, bracket, backslash, space] = parseTermLines('example[[:digit:]]+\n\\<app\\>\n[]x]y\na[\\.]b\nproject[[:space:]]a\n').block;
+  assert.equal(digits.test('Example42'), true);
+  assert.equal(digits.test('example'), false);
+  assert.equal(word.test('an app here'), true);
+  assert.equal(word.test('apply'), false);
+  assert.equal(bracket.test(']y'), true);
+  assert.equal(backslash.test('a\\b'), true, 'a backslash inside brackets is literal in ERE');
+  assert.equal(backslash.test('a.b'), true);
+  assert.equal(space.test('project\ta'), true);
+  assert.equal(translateEre('[^[:alpha:]]'), '[^a-zA-Z]');
+});
+
+test('unsupported ERE syntax is rejected, never compiled to a pattern that silently misses', () => {
+  for (const pattern of ['secret[[:word:]]', 'secret[[=a=]]', 'secret[[.a.]]', 'secret\\d', 'secret\\`', 'secret[abc']) {
+    assert.throws(() => parseTermLines(pattern, 'list'), (error) => {
+      assert.match(error.message, /line 1 of list uses .* not support/);
+      assert.doesNotMatch(error.message, /secret/);
+      return true;
+    }, pattern);
+  }
+});
+
+test('hosting identifiers keyed as JSON fields or CLI flags are flagged', () => {
+  const none = { block: [], review: [] };
+  const lines = [
+    `{ "project": "${UUID_A}" }`,
+    `  "environment" : "${UUID_A}",`,
+    `service: ${UUID_A}`,
+    `workspace='${UUID_A}'`,
+    `hosting-cli up --project ${UUID_A}`,
+    `cli deploy --environment=${UUID_A}`,
+    `--service-id "${UUID_A}"`,
+    `"name": "${UUID_A}"`,
+    `projection: ${UUID_A}`,
+    `--projects ${UUID_A}`
+  ];
+  const { findings } = scanPublicContent([{ path: 'x.json', content: lines.join('\n') }], none);
+  assert.deepEqual(findings.map((finding) => finding.line), [1, 2, 3, 4, 5, 6, 7]);
 });

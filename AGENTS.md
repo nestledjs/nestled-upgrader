@@ -18,14 +18,16 @@ identify. Everything committed here, and every issue, PR, comment and commit mes
 - **Template problems** are reported on nestled-dev-template, written against the template. **Security
   problems** go through private vulnerability reporting, never a public issue.
 
-- **The public-content guard** stops `promote-template` and `feed-publish` from writing anything
-  that matches the operator's deny terms (`publicContent.denyTerms` / `publicContent.termsFile` in
-  `upgrader.config.yaml`, or `NESTLED_PUBLIC_TERMS_FILE` / `NESTLED_PUBLIC_TERMS`, in the template
-  CI's one-pattern-per-line format), or a UUID beside `project_id`, `environment_id`, `service_id`
-  or `workspace_id`. On a refusal nothing is written. Fix the content at its source and run the
-  command again; never work around the guard. Note patches never carry the paths in
-  `PUBLIC_EXCLUDED_PATHS` (`lib/public-content.js`), such as `agents/**`. A warning that no
-  terms are configured means project and client names are not being checked.
+- **The public-content guard** stops `promote-template`, `feed-publish` and `feed-promote` from
+  writing anything that matches the operator's deny terms. Terms come from
+  `publicContent.denyTerms` or `publicContent.termsFile` in `upgrader.config.yaml`, or from
+  `NESTLED_PUBLIC_TERMS_FILE` or `NESTLED_PUBLIC_TERMS`, in the template CI's grep -E format. The
+  guard also refuses a UUID keyed as a project, environment, service or workspace. On a refusal
+  nothing is written. Fix the content at its source and run the command again; never work around
+  the guard. Note patches never carry the paths in `PUBLIC_EXCLUDED_PATHS`
+  (`lib/public-content.js`), such as `agents/**`. Sync lists the commits it left out under
+  "Excluded from downstream (public-content)". A warning that no terms are configured means
+  project and client names are not being checked.
 
 Read [docs/HOWTO.md](docs/HOWTO.md) first for the operational sequence, expected outcomes, and blocked-item handling.
 
