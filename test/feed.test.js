@@ -43,7 +43,7 @@ test('feed-publish holds back a patch-delivery record that has no patch', t => {
     '2026-07-01-stale': 'delivery: code-patch\npatchOmitted: No change matches this note.\n',
     '2026-07-01-hybrid': 'delivery: hybrid\npackageReleases:\n  - name: "@nestledjs/forms"\n    targetVersion: 1.0.0\n',
   });
-  fs.writeFileSync(path.join(root, 'patches', '2026-07-01-docs.diff'), 'diff --git a/AGENTS.md b/AGENTS.md\n');
+  fs.writeFileSync(path.join(root, 'patches', '2026-07-01-docs.diff'), 'diff --git a/docs/guide.md b/docs/guide.md\n');
 
   const all = publishFeed(config, { dryRun: true }, root);
   assert.equal(all.dryRun, true);
@@ -155,4 +155,70 @@ test('feed-publish carries agentHints and skipIf into the manifest entry', t => 
   const empty = notes.find((note) => note.id === '2026-07-01-empty');
   assert.equal('skipIf' in empty, false);
   assert.equal('agentHints' in empty, false);
+});
+
+// --- public-content guard -----------------------------------------------------------------
+
+function guardRecord(root, id, { intent = 'Do it.', patch = `diff --git a/docs/${id}.md b/docs/${id}.md\n` } = {}) {
+  fs.writeFileSync(path.join(root, 'patches', `${id}.diff`), patch);
+  fs.writeFileSync(
+    path.join(root, 'upgrades', `${id}.yaml`),
+    `id: ${id}\ntitle: ${id}\nintent: ${intent}\ndelivery: code-patch\npatch:\n  path: patches/${id}.diff\n`,
+  );
+}
+
+const feedFiles = (root) => fs.readdirSync(path.join(root, 'template', '.nestled-upgrades'));
+
+test('feed-publish refuses a note matching a deny term, in a dry run too, and writes nothing', t => {
+  const { root, config } = feedFixture(t, {});
+  guardRecord(root, '2026-11-01-fix', { intent: 'Fix the bug seen on Example-App.' });
+  const guarded = { ...config, publicContent: { denyTerms: ['example-app'] } };
+  for (const dryRun of [true, false]) {
+    const result = publishFeed(guarded, { dryRun, env: {}, allowIdentifying: true }, root);
+    assert.equal(result.published, false);
+    assert.match(result.reason, /public-content guard/);
+    assert.equal(result.guard.findings.length, 1);
+    const [finding] = result.guard.findings;
+    assert.equal(finding.path, '.nestled-upgrades/manifest.yaml');
+    assert.equal(finding.kind, 'deny-term');
+    assert.equal(finding.match, 'Exa…');
+    assert.ok(finding.line > 0);
+  }
+  assert.deepEqual(feedFiles(root), []);
+});
+
+test('feed-publish refuses terms from NESTLED_PUBLIC_TERMS inside a patch', t => {
+  const { root, config } = feedFixture(t, {});
+  guardRecord(root, '2026-11-02-fix', {
+    patch: 'diff --git a/docs/a.md b/docs/a.md\n--- a/docs/a.md\n+++ b/docs/a.md\n@@ -1 +1 @@\n-old\n+hosted at project-a.example.com\n',
+  });
+  const result = publishFeed(config, { env: { NESTLED_PUBLIC_TERMS: '# private list\nproject-a\\.example\nreview:something-else\n' } }, root);
+  assert.equal(result.published, false);
+  assert.deepEqual(result.guard.findings, [
+    { path: '.nestled-upgrades/patches/2026-11-02-fix.diff', line: 6, kind: 'deny-term', match: 'pro…' },
+  ]);
+  assert.deepEqual(feedFiles(root), []);
+});
+
+test('feed-publish refuses a patch that touches a never-public path or carries a hosting identifier', t => {
+  const { root, config } = feedFixture(t, {});
+  guardRecord(root, '2026-11-03-old', { patch: 'diff --git a/agents/pipeline-config.md b/agents/pipeline-config.md\n+notes\n' });
+  guardRecord(root, '2026-11-03-ids', { patch: 'diff --git a/docs/a.md b/docs/a.md\n+environment_id: 0a1b2c3d-1111-4222-8333-444455556666\n' });
+  const result = publishFeed(config, { env: {} }, root);
+  assert.equal(result.published, false);
+  const kinds = result.guard.findings.map((finding) => `${finding.kind} ${finding.path}`).sort();
+  assert.deepEqual(kinds, [
+    'excluded-path .nestled-upgrades/patches/2026-11-03-old.diff (touches agents/pipeline-config.md)',
+    'hosting-identifier .nestled-upgrades/patches/2026-11-03-ids.diff',
+  ]);
+  assert.deepEqual(feedFiles(root), []);
+});
+
+test('feed-publish reports the guard as off when no terms are configured', t => {
+  const { root, config } = feedFixture(t, {});
+  guardRecord(root, '2026-11-04-fix');
+  const result = publishFeed(config, { dryRun: true, env: {} }, root);
+  assert.equal(result.dryRun, true);
+  assert.deepEqual(result.notes, ['2026-11-04-fix']);
+  assert.match(result.guard.warning, /no deny terms are configured/);
 });

@@ -67,6 +67,41 @@ Because promotion mirrors dev-template's committed state, any fix must originate
 
 A note's patch is the template diff across the sync range, so a commit to something only the template carries, such as its own automation config, rides into every downstream patch that shares the range. List such paths under `template.patchExcludes` in `upgrader.config.yaml`: they are left out of every note patch, and a range that touches only them creates no upgrade.
 
+### Public-content guard
+
+`nestled-template` is public, and the upgrader writes into it three ways: the promotion mirror, the note patches sync generates from its history, and the `.nestled-upgrades/` feed that `feed-publish` commits. All three go through one guard.
+
+**Shared exclusions.** The dev-authoring and identity paths in `PUBLIC_EXCLUDED_PATHS` (`lib/public-content.js`) are never written: `AGENTS.md`, `.nestled/**`, `agents/**`, `.cursor/**`, `.agents/**`, `.opencode/**`, `.junie/**`, `.windsurf/**`, `.gemini/**`, `.codex/**`, `.ai/**`, `ai-docs/**`, `plans/**`, `tools/ai-migrations/**`. The mirror leaves them out, and every note patch leaves them out too, whatever `template.patchExcludes` says. A sync range that touches only them creates no upgrade. `feed-publish` also refuses a patch, generated before this list existed, that still touches one of these paths. The mirror's other exclusions (the imported-vs-embedded wiring and the upgrade-note authoring files) stay mirror-only. `nestled-template`'s own copies of those files are template-owned, and their changes still reach downstream projects in patches.
+
+**Deny terms.** Before `promote-template` writes, and before `feed-publish` writes or commits, everything to be written is scanned: each mirrored file's new content and path, each patch, and the manifest exactly as it will be written. Terms are operator data and stay local. Set them in any of these places (they combine):
+
+```yaml
+# upgrader.config.yaml (gitignored)
+publicContent:
+  denyTerms:
+    - example-app            # a literal, case-insensitive substring
+    - /project-[ab]\.example/ # /…/ is a case-insensitive regular expression
+    - "review: example-org"  # review-only: reported, never blocking
+  termsFile: ../private/public-terms.txt
+```
+
+- `publicContent.termsFile`, or the `NESTLED_PUBLIC_TERMS_FILE` environment variable, names a file that uses the template CI's `NESTLED_PUBLIC_TERMS` format: one case-insensitive extended regular expression per line, blank lines and `#` lines skipped, and `review:` lines review-only.
+- The `NESTLED_PUBLIC_TERMS` environment variable can hold that same text directly, so the secret the template CI uses can be reused as is.
+
+A term file that is configured but missing, or a pattern that isn't a valid regular expression, stops the run. The error names the line, never the term.
+
+**Hosting identifiers.** Separately, and with no configuration, a UUID on the same line as `project_id`, `environment_id`, `service_id` or `workspace_id` (any case, `_`, `-` or camelCase) is refused.
+
+**On a match nothing is written.** The mirror writes no file, the package sync is only computed, and the feed writes and commits nothing. The refusal lists each match as `file:line` (line 0 means the path itself) with the matched text cut to its first three characters:
+
+```
+public-content guard: refused to write to the public template. Nothing was written. 2 match(es):
+  apps/api/src/service.ts:2  deny term "Exa…"
+  .nestled-upgrades/patches/2026-11-01-fix.diff:6  hosting identifier (UUID beside a project/environment/service/workspace id) "0a1…"
+```
+
+The command exits non-zero, and `reports/promotion-mirror.md` records the same lines under "Public-content guard". `--dry-run` runs the same scan and reports "would refuse". `--allow-identifying` does not override the guard. Fix the content in `nestled-dev-template` (or the upgrade record) and run the command again. With no deny terms configured, every run prints a warning that only the hosting-identifier check ran.
+
 ### Committing a promotion
 
 **Promotion never commits.** It writes to the `nestled-template` working tree, writes `reports/promotion-mirror.md`, and stops. Committing is a review step, not a tool step:

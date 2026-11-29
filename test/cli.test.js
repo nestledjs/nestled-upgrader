@@ -259,3 +259,38 @@ function commandHelpText(command) {
   const result = spawnSync(process.execPath, [BIN, command, '--help'], { encoding: 'utf8' });
   return result.stdout;
 }
+
+test('feed-publish prints a guard refusal as file:line with redacted matches and fails', async (t) => {
+  const log = t.mock.method(console, 'log', () => {});
+  const warn = t.mock.method(console, 'warn', () => {});
+  const { deps } = recordingDeps();
+  deps.publishFeed = () => ({
+    published: false,
+    reason: 'Refusing to publish: the public-content guard matched content bound for the public template. Nothing was written.',
+    guard: {
+      refused: true,
+      warning: null,
+      reviews: [],
+      findings: [{ path: '.nestled-upgrades/patches/2026-11-01-fix.diff', line: 6, kind: 'deny-term', match: 'pro…' }]
+    }
+  });
+  t.after(() => { process.exitCode = 0; });
+  await main(['feed-publish'], deps);
+  const output = log.mock.calls.map((call) => call.arguments.join(' ')).join('\n');
+  assert.match(output, /public-content guard: refused to write to the public template\. Nothing was written\. 1 match/);
+  assert.match(output, /\.nestled-upgrades\/patches\/2026-11-01-fix\.diff:6 {2}deny term "pro…"/);
+  assert.equal(process.exitCode, 1);
+  assert.equal(warn.mock.callCount(), 0);
+});
+
+test('feed-publish warns when the guard ran without deny terms', async (t) => {
+  t.mock.method(console, 'log', () => {});
+  const warn = t.mock.method(console, 'warn', () => {});
+  const { deps } = recordingDeps();
+  deps.publishFeed = () => ({
+    published: false, dryRun: true, releaseId: '2026.11.1', channel: 'canary', notes: [],
+    guard: { refused: false, findings: [], reviews: [], warning: 'public-content guard: no deny terms are configured' }
+  });
+  await main(['feed-publish', '--dry-run'], deps);
+  assert.match(warn.mock.calls[0].arguments[0], /^Warning: public-content guard: no deny terms/);
+});
