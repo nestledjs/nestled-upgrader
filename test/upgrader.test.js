@@ -2072,6 +2072,8 @@ test('mirrorTemplateFromSource copies product files, applies seam substitutions,
   write(devTemplate, 'nx.json', '{ "release": {} }\n');
   write(devTemplate, 'libs/data-browser/src/index.ts', 'export const v = 1\n');
   write(devTemplate, 'libs/access-control/src/index.ts', 'export const access = 1\n');
+  write(devTemplate, 'libs/mcp/src/index.ts', 'export const mcp = 1\n');
+  write(devTemplate, '.github/workflows/public-content-guard.yml', 'name: guard\n');
   write(devTemplate, '.cursor/skills/foo.md', 'authoring\n');
   write(devTemplate, '.nestled-updates/upgrade-notes/n.yaml', 'id: n\n');
   write(devTemplate, '.github/pull_request_template.md', '## Downstream Upgrade\n');
@@ -2125,6 +2127,9 @@ projects:
   assert.ok(!fs.existsSync(path.join(template, 'nx.json')));
   assert.ok(!fs.existsSync(path.join(template, 'libs/data-browser/src/index.ts')));
   assert.ok(!fs.existsSync(path.join(template, 'libs/access-control/src/index.ts')));
+  assert.ok(!fs.existsSync(path.join(template, 'libs/mcp/src/index.ts')));
+  // template-only files still keep the two templates in step
+  assert.equal(read('.github/workflows/public-content-guard.yml'), 'name: guard\n');
   assert.ok(!fs.existsSync(path.join(template, '.cursor/skills/foo.md')));
   // note authoring stays upstream: the template keeps its own PR template, never gets the create
   // script, and still receives the validator its CI runs on inbound notes
@@ -3689,6 +3694,32 @@ test('note patches never carry a path the promotion mirror treats as never publi
   assert.match(patch, /diff --git a\/AGENTS\.md b\/AGENTS\.md/);
   const record = loadUpgrades(root).find((upgrade) => upgrade.id === '2026-11-01-docs');
   assert.ok(!(record.affectedPaths || []).some((rel) => rel.startsWith('agents/')));
+});
+
+test('note patches never carry the template-only public-content CI or policy to a downstream', () => {
+  const { root, template, config } = syncFixture({
+    '.github/workflows/public-content-guard.yml': 'one\n',
+    'docs/PUBLIC-REPOSITORY-POLICY.md': 'one\n',
+  });
+  // A range that only touches template-only paths creates no upgrade.
+  commitTemplate(template, { '.github/workflows/public-content-guard.yml': 'two\n' }, 'guard only');
+  assert.equal(syncTemplate(config, root).created, false);
+
+  commitTemplate(template, {
+    '.github/workflows/public-content-guard.yml': 'three\n',
+    '.github/workflows/public-content-review-listener.yml': 'new\n',
+    'docs/PUBLIC-REPOSITORY-POLICY.md': 'two\n',
+    'README.md': 'two\n',
+    [`${NOTES}/2026-11-02-docs.yaml`]: noteYaml('2026-11-02-docs', ['README.md', 'docs/PUBLIC-REPOSITORY-POLICY.md']),
+  }, 'docs with the guard alongside');
+  const result = syncTemplate(config, root);
+  assert.equal(result.created, true);
+  const patch = fs.readFileSync(path.join(root, 'patches', '2026-11-02-docs.diff'), 'utf8');
+  assert.match(patch, /README\.md/);
+  assert.doesNotMatch(patch, /^diff --git a\/(\.github\/workflows\/public-content-|docs\/PUBLIC-REPOSITORY-POLICY)/m);
+  const record = loadUpgrades(root).find((upgrade) => upgrade.id === '2026-11-02-docs');
+  // The author listed the policy as a hint; the record a downstream adapts from leaves it out.
+  assert.deepEqual(record.affectedPaths, ['README.md']);
 });
 
 test('the mirror still leaves the source AGENTS.md out of the template', () => {
