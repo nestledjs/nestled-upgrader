@@ -6,9 +6,11 @@ import path from 'node:path';
 import {
   GUARD_OFF_WARNING,
   PUBLIC_EXCLUDED_PATHS,
+  TEMPLATE_ONLY_PATHS,
   describePublicFindings,
   guardPublicContent,
   isPublicExcludedPath,
+  isTemplateOnlyPath,
   loadDenyTerms,
   parseDenyTerms,
   parseTermLines,
@@ -17,7 +19,8 @@ import {
   translateEre,
   publicExcludePathspecs,
   redact,
-  scanPublicContent
+  scanPublicContent,
+  templateOnlyPathspecs
 } from '../lib/public-content.js';
 
 const UUID_A = '0a1b2c3d-1111-4222-8333-444455556666';
@@ -32,6 +35,24 @@ test('the shared exclusions cover dev-authoring tooling and agent pipeline confi
   }
   assert.equal(publicExcludePathspecs().length, PUBLIC_EXCLUDED_PATHS.length);
   assert.ok(publicExcludePathspecs().every((spec) => spec.startsWith(':(exclude,glob)')));
+});
+
+test('the template-only paths are the public-content CI and policy, and nothing a downstream needs', () => {
+  for (const rel of [
+    '.github/workflows/public-content-guard.yml',
+    '.github/workflows/public-content-review-guard.yml',
+    '.github/workflows/public-content-review-listener.yml',
+    'docs/PUBLIC-REPOSITORY-POLICY.md'
+  ]) {
+    assert.equal(isTemplateOnlyPath(rel), true, rel);
+    // Template-only is not never-public: the mirror still keeps the two templates in step.
+    assert.equal(isPublicExcludedPath(rel), false, rel);
+  }
+  for (const rel of ['.github/workflows/ci.yml', '.github/workflows/sub/public-content-x.yml', 'docs/README.md']) {
+    assert.equal(isTemplateOnlyPath(rel), false, rel);
+  }
+  assert.equal(templateOnlyPathspecs().length, TEMPLATE_ONLY_PATHS.length);
+  assert.ok(templateOnlyPathspecs().every((spec) => spec.startsWith(':(exclude,glob)')));
 });
 
 test('patchPaths reads both sides of every diff header', () => {
