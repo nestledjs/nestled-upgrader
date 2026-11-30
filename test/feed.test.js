@@ -215,6 +215,30 @@ test('feed-publish refuses a patch that touches a never-public path or carries a
   assert.deepEqual(feedFiles(root), []);
 });
 
+test('feed-publish refuses a stale patch that carries a template-only path', t => {
+  const { root, config } = feedFixture(t, {});
+  guardRecord(root, '2026-11-03-guard', { patch: 'diff --git a/.github/workflows/public-content-guard.yml b/.github/workflows/public-content-guard.yml\n+on: push\n' });
+  const result = publishFeed(config, { env: {} }, root);
+  assert.equal(result.published, false);
+  assert.deepEqual(result.guard.findings.map((finding) => `${finding.kind} ${finding.path}`), [
+    'template-only-path .nestled-upgrades/patches/2026-11-03-guard.diff (touches .github/workflows/public-content-guard.yml)',
+  ]);
+  assert.deepEqual(feedFiles(root), []);
+});
+
+test('feed-publish drops never-public and template-only paths from a note\'s affectedPaths', t => {
+  const { root, config } = feedFixture(t, {});
+  guardRecord(root, '2026-11-03-hints');
+  fs.appendFileSync(
+    path.join(root, 'upgrades', '2026-11-03-hints.yaml'),
+    'affectedPaths:\n  - docs/a.md\n  - docs/PUBLIC-REPOSITORY-POLICY.md\n  - .github/workflows/public-content-guard.yml\n  - agents/pipeline-config.md\n',
+  );
+  assert.equal(publishFeed(config, { env: {} }, root).published, true);
+  const manifest = fs.readFileSync(path.join(root, 'template', '.nestled-upgrades', 'manifest.yaml'), 'utf8');
+  assert.match(manifest, /docs\/a\.md/);
+  assert.doesNotMatch(manifest, /PUBLIC-REPOSITORY-POLICY|public-content-guard|agents\//);
+});
+
 test('feed-publish reports the guard as off when no terms are configured', t => {
   const { root, config } = feedFixture(t, {});
   guardRecord(root, '2026-11-04-fix');

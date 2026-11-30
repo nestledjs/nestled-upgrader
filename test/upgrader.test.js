@@ -3710,15 +3710,16 @@ test('note patches never carry the template-only public-content CI or policy to 
     '.github/workflows/public-content-review-listener.yml': 'new\n',
     'docs/PUBLIC-REPOSITORY-POLICY.md': 'two\n',
     'README.md': 'two\n',
-    [`${NOTES}/2026-11-02-docs.yaml`]: noteYaml('2026-11-02-docs'),
+    [`${NOTES}/2026-11-02-docs.yaml`]: noteYaml('2026-11-02-docs', ['README.md', 'docs/PUBLIC-REPOSITORY-POLICY.md']),
   }, 'docs with the guard alongside');
   const result = syncTemplate(config, root);
   assert.equal(result.created, true);
   const patch = fs.readFileSync(path.join(root, 'patches', '2026-11-02-docs.diff'), 'utf8');
   assert.match(patch, /README\.md/);
-  assert.doesNotMatch(patch, /public-content-|PUBLIC-REPOSITORY-POLICY/);
+  assert.doesNotMatch(patch, /^diff --git a\/(\.github\/workflows\/public-content-|docs\/PUBLIC-REPOSITORY-POLICY)/m);
   const record = loadUpgrades(root).find((upgrade) => upgrade.id === '2026-11-02-docs');
-  assert.ok(!(record.affectedPaths || []).some((rel) => /public-content-|PUBLIC-REPOSITORY-POLICY/.test(rel)));
+  // The author listed the policy as a hint; the record a downstream adapts from leaves it out.
+  assert.deepEqual(record.affectedPaths, ['README.md']);
 });
 
 test('the mirror still leaves the source AGENTS.md out of the template', () => {
