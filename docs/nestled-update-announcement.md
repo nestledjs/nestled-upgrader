@@ -35,7 +35,7 @@ npx @nestledjs/upgrades init
 
 # any time you want to catch up
 npx @nestledjs/upgrades check    # what's new for me?
-npx @nestledjs/upgrades apply    # bring it in — on a branch, verified, committed
+npx @nestledjs/upgrades apply    # bring it in: verified and committed on your branch (or --branch for a new one)
 ```
 
 No dependency is added to your project. `npx` runs the latest updater on demand.
@@ -68,13 +68,18 @@ ever reach you. Teams who want to help validate releases early can follow
 
 ### Every apply is safe by construction
 
-`apply` never touches your working branch. It:
+`apply` works on the branch you have checked out, unless you pass `--branch` for a
+dedicated `nestled-update/*` branch. It:
 
-1. creates a dedicated `nestled-update/*` branch,
-2. applies each pending change (with a 3-way merge so unrelated local edits are
+1. applies each pending change (with a 3-way merge so unrelated local edits are
    respected),
-3. runs your project's own lint and tests,
-4. commits — or, with `--pr`, opens a pull request for review.
+2. runs your project's own lint and tests,
+3. commits, or with `--branch --pr` opens a pull request for review,
+4. records outcomes only for notes that have none, so a decision you already
+   recorded in `.nestled/upgrade-log.yaml` is never overwritten.
+
+A change that can't be applied cleanly stays pending for you to adapt; `apply` never
+marks it `blocked` for you.
 
 If anything fails, it **rolls back cleanly**. You never end up with a
 half-applied update or a broken tree.

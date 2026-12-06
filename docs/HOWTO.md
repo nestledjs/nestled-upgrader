@@ -234,6 +234,9 @@ For each blocked report:
 9. Run `npx @nestledjs/upgrades apply --project .` in the downstream repo. When every note in a feed
    release is terminal, it advances `baselineRelease`; commit that ledger change too. Don't edit
    `baselineRelease` or `lastReviewedCommit` by hand.
+   From @nestledjs/upgrades 0.4.0 it stays on your current branch and never overwrites an outcome
+   you recorded. Any later notes still pending are applied and verified on that same branch, so
+   review the result before committing.
 
 Use `blocked` only when the upgrade itself can't go in. If it is in place but verification fails on
 something that predates it, record `adapted` with a note and track the failure separately; otherwise
