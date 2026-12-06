@@ -175,7 +175,7 @@ came from*. `nestled-update init` reads it and sets `baselineRelease` with no gu
 |---|---|
 | `nestled-update init` (a.k.a. `workspace-setup`) | Establish baseline from `.nestled/template-version` (or `--at <release>`), set `channel`, write `.nestled/upgrade-log.yaml`. Idempotent. Marks all releases ≤ baseline as present, none to apply. |
 | `nestled-update check` | Show pending releases/notes for this channel. No changes. |
-| `nestled-update` / `... apply` | Apply pending up to the channel pointer: branch `nestled-upgrade/<release>`, 3-way patch with intent fallback, run verification, record outcomes, advance baseline, optional PR. Flags: `--dry-run`, `--channel <c>`, `--to <release>`, `--allow-dirty`. |
+| `nestled-update` / `... apply` | Apply pending up to the channel pointer on the current branch (`--branch [name]` for a dedicated `nestled-update/*` branch; `--pr` requires it on a long-lived branch): 3-way patch, run verification, record outcomes only for notes with none (never `blocked`; a note that can't go in stays pending), advance baseline past every fully terminal release, optional PR. Flags: `--dry-run`, `--channel <c>`, `--to <release>`, `--allow-dirty`, `--branch [name]`, `--pr`. Since @nestledjs/upgrades 0.4.0. |
 | `nestled-update status` | Print current channel, baseline, and applied history. |
 
 ### Private producer — `nestled-upgrader` (implemented in `lib/feed.js`)
