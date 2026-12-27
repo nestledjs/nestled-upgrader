@@ -191,6 +191,40 @@ Then read:
 - `upgrades/<upgrade-id>.yaml`
 - `<project>/.nestled/upgrade-log.yaml`
 
+## Stack Drift
+
+The template's `.nestled-updates/stack.yaml` lists the exact versions every project should run.
+`feed-publish` copies it into each release, and `@nestledjs/upgrades` 0.5.0 or later aligns each
+project with it on every `apply`. Alignment only ever changes packages a project already declares;
+it never adds one. To see how far the configured projects are from it:
+
+```bash
+node bin/nestled-upgrader.js stack-drift
+node bin/nestled-upgrader.js stack-drift --project project-a
+node bin/nestled-upgrader.js stack-drift --release 2027.01.1   # a published release's stack
+```
+
+It reads each project's lockfile (`pnpm-lock.yaml` importers, or `package-lock.json`) and
+`package.json` files: the root, and `apps/*`, `libs/*`, `packages/*` one level down. An entry
+drifts when its declared specifier or resolved version differs from the stack. It changes nothing
+and writes `reports/stack-drift.md`.
+
+A project that must keep a package at another version records an exception in its own
+`.nestled/upgrade-log.yaml`. Stack sync then leaves the package alone, and drift is measured
+against the exception's version:
+
+```yaml
+stackExceptions:
+  react:
+    version: 19.1.0
+    paths: [apps/mobile]     # optional; omit for the whole project
+    reason: Expo SDK 54 pins React 19.1 until the Expo 58 upgrade.
+```
+
+A drifted project with no exception usually just needs `npx @nestledjs/upgrades apply` (0.5.0 or
+later). If that sync's install or verification fails, the run is rolled back. Fix the cause, or
+record an exception with its reason, and run it again.
+
 ## Upgrade Log Formatting
 
 Downstream `.nestled/upgrade-log.yaml` files are machine-owned ledgers. The upgrader

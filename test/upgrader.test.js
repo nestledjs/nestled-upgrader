@@ -341,6 +341,21 @@ test('initializing a downstream ledger keeps the update feed settings', () => {
   assert.equal(template.lastReviewedCommit, 'bbbbbbb');
 });
 
+test('initializing a downstream ledger keeps the stack record and stack exceptions', () => {
+  const root = fixture();
+  const config = loadConfig(root);
+  const project = config.projects[0];
+  const stack = { release: '2026.12.1', syncedAt: '2026-12-27T00:00:00.000Z', changed: ['react@^19.0.0→19.3.0'] };
+  const stackExceptions = { '@types/react': { version: '19.1.0', paths: ['apps/mobile'], reason: 'Kept for now.' } };
+  writeUpgradeLog(project, { template: { originCommit: 'aaaaaaa' }, upgrades: {}, stack, stackExceptions }, root);
+
+  initializeUpgradeLog(project, config, root);
+
+  const log = readUpgradeLog(project, root);
+  assert.deepEqual(log.stack, stack);
+  assert.deepEqual(log.stackExceptions, stackExceptions);
+});
+
 test('normalizes downstream upgrade logs without touching template promotion ledgers', () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'nestled-upgrader-'));
   const template = path.join(root, 'nestled-template');

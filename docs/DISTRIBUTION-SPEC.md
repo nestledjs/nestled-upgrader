@@ -109,6 +109,10 @@ releases:
         delivery: intent-only         # no patch: every schema.prisma differs, so there's nothing to diff
         intent: "Calendar-day fields should be declared with @dateOnly instead of guessed by name."
         review: "Walk your schema.prisma and annotate every calendar-day field with @dateOnly."
+    stack:                            # optional: the Nestled stack this release was tested with
+      "@types/react": 19.3.1
+      react: 19.3.0
+      react-dom: 19.3.0
 ```
 
 Notes map 1:1 to today's `upgrades/*.yaml` records — the producer emits them into the manifest
@@ -123,6 +127,42 @@ notes in manifest order, and the producer writes them in an order that honours `
 couples a mechanical change to a judgment call the template author can't make on the consumer's
 behalf. See `@nestledjs/upgrades`' README for the full consumer-side contract (why the baseline
 holds below such a note instead of advancing past it, and how a human/agent resolves it).
+
+### The stack (`releases[].stack`)
+
+Every app cloned from the template should run the same versions of the same libraries. The template
+authors that set at `.nestled-updates/stack.yaml` (in `nestled-dev-template`, mirrored into
+`nestled-template` like the rest of `.nestled-updates/`):
+
+```yaml
+schemaVersion: 1
+packages:
+  react: 19.3.0
+  "@types/react": 19.3.1
+  mjml: 5.1.0     # listed even though only some apps install it
+```
+
+Versions are exact (`1.2.3`, optionally with a prerelease); no ranges.
+
+- **Producer.** `feed-publish` copies the template checkout's `stack.yaml` into each new release as
+  `stack:` (sorted by name). Each release then carries the stack it was tested with. No file means
+  no `stack` field, and publishing goes ahead. A file that isn't a valid stack (a range, a
+  placeholder, `packages` not a map, `schemaVersion` other than 1) stops the publish and nothing is
+  written: a stack-aware consumer rejects the whole manifest over a bad stack. The public-content
+  guard scans the stack with the rest of the manifest. Package names and versions are public.
+- **Consumer** (`@nestledjs/upgrades` ≥ 0.5.0). After applying pending notes, `apply` aligns the
+  project with the stack of the release its baseline ends on: the newest release it applied or,
+  when nothing was pending, the release it was already on. It is align-if-present. Every
+  `dependencies`, `devDependencies` and `peerDependencies` entry naming a stack package is set to
+  the exact stack version, in the root `package.json` and in `apps/*`, `libs/*` and `packages/*` one
+  level down. A package the project doesn't declare is never added.
+
+  Sync leaves alone `workspace:`, `link:` and `file:` specifiers (and other non-registry ones),
+  `pnpm.overrides`, and anything covered by a `stackExceptions` entry (§3). Only when something
+  changed does it install, commit and run the same verification as a package-release note. It
+  then records the sync under `stack:` in the upgrade log. Earlier consumers ignore the field.
+- **Drift.** `nestled-update stack` (and `status`) shows one project's drift. The operator's
+  `stack-drift` command shows every configured project's (§4).
 
 `releases[].id` should be **sortable** so "newer than baseline" is a simple comparison. Date-based
 (`YYYY.MM.N`) is recommended over semver because these are cumulative template states, not an API.
@@ -165,6 +205,25 @@ came from*. `nestled-update init` reads it and sets `baselineRelease` with no gu
 
 **Pending computation:** `pending = releases where baselineRelease < id <= channels[channel]`.
 
+Two top-level sections serve the stack (§2). `apply` writes `stack` after a sync that changed
+something. The project owner writes `stackExceptions` by hand, and no tool rewrites it:
+
+```yaml
+stack:
+  release: "2027.01.1"
+  syncedAt: "2027-01-05T10:00:00.000Z"
+  changed:
+    - react@^19.0.0→19.3.0
+stackExceptions:
+  react:
+    version: 19.1.0          # what this project keeps
+    paths: [apps/mobile]     # optional; omit = whole project
+    reason: Expo SDK 54 pins React 19.1 until the Expo 58 upgrade.
+```
+
+An exception with `paths` covers only package.json files at or under those paths. `init` and
+`baseline-fleet` keep both sections when they rewrite a ledger.
+
 ---
 
 ## 4. Command surface
@@ -176,16 +235,18 @@ came from*. `nestled-update init` reads it and sets `baselineRelease` with no gu
 | `nestled-update init` (a.k.a. `workspace-setup`) | Establish baseline from `.nestled/template-version` (or `--at <release>`), set `channel`, write `.nestled/upgrade-log.yaml`. Idempotent. Marks all releases ≤ baseline as present, none to apply. |
 | `nestled-update check` | Show pending releases/notes for this channel. No changes. |
 | `nestled-update` / `... apply` | Apply pending up to the channel pointer on the current branch (`--branch [name]` for a dedicated `nestled-update/*` branch; `--pr` requires it on a long-lived branch): 3-way patch, run verification, record outcomes only for notes with none (never `blocked`; a note that can't go in stays pending), advance baseline past every fully terminal release, optional PR. Flags: `--channel <c>`, `--to <release>`, `--allow-dirty`, `--branch [name]`, `--pr` (unknown options are refused; use `check` to preview). Since @nestledjs/upgrades 0.4.0. |
-| `nestled-update status` | Print current channel, baseline, and applied history. |
+| `nestled-update status` | Print current channel, baseline, applied history, and drift from the stack (when the feed can be read). |
+| `nestled-update stack` | Print drift from the stack of the newest release on the channel: each declared stack package whose specifier or lockfile-resolved version differs, and the active `stackExceptions`. No changes. Since 0.5.0. |
 
 ### Private producer — `nestled-upgrader` (implemented in `lib/feed.js`)
 
 | Command | What it does |
 |---|---|
 | existing `promote-template`, `sync-template`, `create-upgrade` | Author notes. `sync-template` skips archived notes (`upgrade-notes/archive/`), never rewrites an existing record, and narrows each note's patch to its `affectedPaths` when a range carries several notes (see HOWTO, "What sync records"). |
-| `feed-publish --channel canary [--title …] [--push] [--dry-run]` | Bundle unpublished downstream records into a new date-based release, copy their patches into the template's `.nestled-upgrades/`, advance the `canary` pointer, commit (and optionally push) the template. A `code-patch`/`hybrid` record with no patch is held back and listed rather than published, since consumers block on a patch-delivery note with no `patch`; naming one with `--note` fails. Notes are written in apply order: a note's `applyAfter: [<id>]` puts it after those notes, and otherwise records from an earlier sync come first, then id order. A cycle, or a prerequisite that is neither published nor in the release, is refused. Each entry carries the note's `skipIf`, `agentHints` and `applyAfter` when it has them. |
+| `feed-publish --channel canary [--title …] [--push] [--dry-run]` | Bundle unpublished downstream records into a new date-based release, copy their patches into the template's `.nestled-upgrades/`, advance the `canary` pointer, commit (and optionally push) the template. A `code-patch`/`hybrid` record with no patch is held back and listed rather than published, since consumers block on a patch-delivery note with no `patch`; naming one with `--note` fails. Notes are written in apply order: a note's `applyAfter: [<id>]` puts it after those notes, and otherwise records from an earlier sync come first, then id order. A cycle, or a prerequisite that is neither published nor in the release, is refused. Each entry carries the note's `skipIf`, `agentHints` and `applyAfter` when it has them. The release carries the template's `.nestled-updates/stack.yaml` as `stack` when the file exists; an invalid one stops the publish (§2). |
 | `feed-promote --to stable [--release <id>] [--push]` | Advance the `stable` (or named) pointer to a release; commit the template. Defaults to the current `canary` release. |
 | `feed-status` | Print the feed's channel pointers and releases. |
+| `stack-drift [--project <name>] [--release <id>]` | Read-only. For every configured downstream project, compare each declared stack package's lockfile-resolved version (pnpm `importers`, or `package-lock.json`) and declared specifier with the stack, honouring the project's `stackExceptions`. Writes `reports/stack-drift.md` and prints a summary. The stack is the template checkout's `stack.yaml`, or a published release's with `--release`. |
 | `baseline-fleet --at <release> [--channel canary] [--remote <url>] [--ref <branch>] [--dry-run]` | One-time migration (see §6): stamp every fleet site's `.nestled/upgrade-log.yaml` with baseline, channel, and feed remote/ref. |
 
 ### Fleet manager (optional, thin)

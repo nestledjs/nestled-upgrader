@@ -74,6 +74,7 @@ node bin/nestled-upgrader.js plan --project <name> --upgrade <id>
 node bin/nestled-upgrader.js apply --project <name> --upgrade <id> --dry-run
 node bin/nestled-upgrader.js apply --project <name> --upgrade <id>
 node bin/nestled-upgrader.js report --project <name>
+node bin/nestled-upgrader.js stack-drift [--project <name>]
 ```
 
 `discover` scans sibling directories next to `nestled-upgrader`, adds likely Nestled product projects to `upgrader.config.yaml`, and initializes `.nestled/upgrade-log.yaml` in each downstream project. A sibling is discovered when it already has `.nestled/` or its `package.json` name/workspaces/dependencies reference Nestled. `init` only initializes or refreshes local history for downstream projects already in config; the template-promotion target is not a downstream upgrade ledger.
@@ -89,6 +90,8 @@ Upgrade notes from `.nestled-updates/upgrade-notes/*.yaml` use the contract in `
 `upgrade --all --dry-run` writes reports without touching downstream logs or code. `upgrade --all` creates `nestled-upgrade/<upgrade-id>` branches, applies patches that fit cleanly, runs configured verification, records outcomes, commits successful direct patches with `--no-gpg-sign`, and marks patch failures as agent adaptation work instead of treating them as final failure.
 
 Reports are written under `reports/`, with a cross-project rollup at `reports/upgrade-rollup.md`.
+
+`feed-publish` copies the template's `.nestled-updates/stack.yaml` (exact versions of the Nestled stack) into each release as `stack:`. `@nestledjs/upgrades` 0.5.0 or later aligns every project's existing declarations with it on `apply`, and never adds a package. `stack-drift` is read-only: it compares each configured project's lockfile-resolved versions with the stack, honouring the project's `stackExceptions`, and writes `reports/stack-drift.md`. See "Stack Drift" in [docs/HOWTO.md](docs/HOWTO.md#stack-drift).
 
 When the same non-library upgrade is applied or adapted across at least three projects with no pending, blocked, skipped, or not-applicable outcomes, the upgrader writes an advisory extraction signal under `reports/recommendations/`. These reports do not create packages or refactor code.
 
