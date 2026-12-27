@@ -3881,3 +3881,67 @@ test('promoteTemplate writes the mirror and the manifests when nothing matches',
   assert.equal(fs.readFileSync(path.join(template, 'apps/api/src/service.ts'), 'utf8'), 'committed\n');
   assert.equal(JSON.parse(fs.readFileSync(path.join(template, 'package.json'), 'utf8')).dependencies.next, '15.0.0');
 });
+
+function stackSyncFixture(prefix) {
+  const parent = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+  const root = path.join(parent, 'nestled-upgrader');
+  const devTemplate = path.join(parent, 'nestled-dev-template');
+  const template = path.join(parent, 'nestled-template');
+  for (const dir of [root, path.join(devTemplate, 'libs', 'data-browser'), path.join(devTemplate, 'apps', 'web'),
+    path.join(devTemplate, '.nestled-updates'), path.join(template, 'apps', 'web')]) fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(root, 'upgrader.config.yaml'), `
+promotion:
+  source:
+    name: nestled-dev-template
+    path: ../nestled-dev-template
+template:
+  name: nestled-template
+  path: ../nestled-template
+projects:
+  - name: nestled-template
+    path: ../nestled-template
+    defaultBranch: main
+    role: template-promotion
+    rawPatchExcludes:
+      - libs/data-browser/**
+    forkedAreas: []
+    verification: []
+`);
+  return { root, devTemplate, template };
+}
+
+test('syncPackagesFromPromotion pins an internal lib exactly when the source stack lists it', () => {
+  const { root, devTemplate, template } = stackSyncFixture('nestled-pkg-stack-');
+  fs.writeFileSync(path.join(devTemplate, 'package.json'), JSON.stringify({ dependencies: {} }));
+  fs.writeFileSync(path.join(devTemplate, 'libs', 'data-browser', 'package.json'), JSON.stringify({ name: '@nestledjs/data-browser', version: '2.1.0' }));
+  fs.writeFileSync(path.join(devTemplate, '.nestled-updates', 'stack.yaml'), 'schemaVersion: 1\npackages:\n  "@nestledjs/data-browser": 2.1.0\n');
+  fs.writeFileSync(path.join(template, 'package.json'), JSON.stringify({ dependencies: { '@nestledjs/data-browser': '^1.9.0' } }));
+  const result = syncPackagesFromPromotion(loadConfig(root), root, { dryRun: true });
+  const libUpdate = result.updates.find((u) => u.name === '@nestledjs/data-browser');
+  assert.equal(libUpdate.to, '2.1.0');
+});
+
+test('syncPackagesFromPromotion keeps the caret range for an internal lib the stack does not list', () => {
+  const { root, devTemplate, template } = stackSyncFixture('nestled-pkg-nostack-');
+  fs.writeFileSync(path.join(devTemplate, 'package.json'), JSON.stringify({ dependencies: {} }));
+  fs.writeFileSync(path.join(devTemplate, 'libs', 'data-browser', 'package.json'), JSON.stringify({ name: '@nestledjs/data-browser', version: '2.1.0' }));
+  fs.writeFileSync(path.join(devTemplate, '.nestled-updates', 'stack.yaml'), 'schemaVersion: 1\npackages:\n  react: 19.3.0\n');
+  fs.writeFileSync(path.join(template, 'package.json'), JSON.stringify({ dependencies: { '@nestledjs/data-browser': '^1.9.0' } }));
+  const result = syncPackagesFromPromotion(loadConfig(root), root, { dryRun: true });
+  assert.equal(result.updates.find((u) => u.name === '@nestledjs/data-browser').to, '^2.1.0');
+});
+
+test('syncPackagesFromPromotion syncs external versions in app manifests the two share', () => {
+  const { root, devTemplate, template } = stackSyncFixture('nestled-pkg-app-');
+  fs.writeFileSync(path.join(devTemplate, 'package.json'), JSON.stringify({ dependencies: {} }));
+  fs.writeFileSync(path.join(template, 'package.json'), JSON.stringify({ dependencies: {} }));
+  fs.writeFileSync(path.join(devTemplate, 'apps', 'web', 'package.json'), JSON.stringify({
+    dependencies: { 'react-router': '7.18.7', '@example/ui': 'workspace:*', isbot: '5.1.28' }
+  }));
+  fs.writeFileSync(path.join(template, 'apps', 'web', 'package.json'), JSON.stringify({
+    dependencies: { 'react-router': '7.18.5', '@example/ui': '^1.0.0', isbot: '5.1.28', 'template-only': '1.0.0' }
+  }));
+  const result = syncPackagesFromPromotion(loadConfig(root), root, { dryRun: true });
+  const appUpdates = result.updates.filter((u) => u.manifest === 'apps/web/package.json');
+  assert.deepEqual(appUpdates.map((u) => [u.name, u.from, u.to]), [['react-router', '7.18.5', '7.18.7']]);
+});
