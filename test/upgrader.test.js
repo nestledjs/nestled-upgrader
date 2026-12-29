@@ -2471,7 +2471,7 @@ test('promotion neither compares nor applies modes on Windows', () => {
 
 // The file mirror must recognize the app-level workspace→published seam so a
 // correct clone-template mirrors clean, while still surfacing genuine (non-seam) manifest drift.
-function seamFixture(templateWebDeps, devAcRef = 'workspace:*') {
+function seamFixture(templateWebDeps, devAcRef = 'workspace:*', devStack = null) {
   const parent = fs.mkdtempSync(path.join(os.tmpdir(), 'nestled-seam-'));
   const root = path.join(parent, 'nestled-upgrader');
   const devTemplate = path.join(parent, 'nestled-dev-template');
@@ -2491,6 +2491,7 @@ function seamFixture(templateWebDeps, devAcRef = 'workspace:*') {
     `${JSON.stringify({ name: 'web', dependencies: { '@nestledjs/access-control': devAcRef, clsx: '^2.1.1' } }, null, 2)}\n`);
   write(template, 'apps/web/package.json',
     `${JSON.stringify({ name: 'web', dependencies: templateWebDeps }, null, 2)}\n`);
+  if (devStack) write(devTemplate, '.nestled-updates/stack.yaml', devStack);
 
   for (const repo of [devTemplate, template]) {
     git(repo, ['init']);
@@ -2568,6 +2569,38 @@ test('the seam substitution neutralizes non-star workspace protocols', () => {
     !result.changes.some((c) => c.path === 'apps/web/package.json'),
     'a `workspace:^` ref must be neutralized to the published ^0.0.3 the same as `workspace:*`'
   );
+});
+
+test('the seam substitution uses the source stack pin for an internal lib the stack lists', () => {
+  // The template pins the lib exactly, as its stack check requires; the mirror must agree, not
+  // translate the workspace ref to a caret range and report the exact pin as drift.
+  const stack = 'schemaVersion: 1\npackages:\n  "@nestledjs/access-control": 0.0.3\n';
+  const { root, config } = seamFixture({ '@nestledjs/access-control': '0.0.3', clsx: '^2.1.1' }, 'workspace:*', stack);
+  const result = mirrorTemplateFromSource(config, root, { dryRun: true });
+  assert.ok(
+    !result.changes.some((c) => c.path === 'apps/web/package.json'),
+    'an exact stack pin in the template must read as the seam, not as drift'
+  );
+});
+
+test('promoteTemplate writes an exact pin, never a caret range, for a stack-listed internal lib', () => {
+  // The package sync plans against the template before the mirror writes, so a caret from the mirror's
+  // substitution used to land last and win: apps/web ended up with ^0.0.3 although the stack pins 0.0.3.
+  const stack = 'schemaVersion: 1\npackages:\n  "@nestledjs/access-control": 0.0.3\n';
+  const { root, config } = seamFixture({ '@nestledjs/access-control': '0.0.3', clsx: '^2.0.0' }, 'workspace:*', stack);
+  const result = promoteTemplate(config, root, { env: {} });
+  assert.equal(result.refused, false);
+  const web = JSON.parse(fs.readFileSync(path.join(path.dirname(root), 'nestled-template', 'apps/web/package.json'), 'utf8'));
+  assert.equal(web.dependencies['@nestledjs/access-control'], '0.0.3');
+  assert.equal(web.dependencies.clsx, '^2.1.1', 'the genuine manifest change still flows');
+});
+
+test('promoteTemplate replaces a stale caret with the stack pin for an internal lib', () => {
+  const stack = 'schemaVersion: 1\npackages:\n  "@nestledjs/access-control": 0.0.3\n';
+  const { root, config } = seamFixture({ '@nestledjs/access-control': '^0.0.3', clsx: '^2.1.1' }, 'workspace:*', stack);
+  promoteTemplate(config, root, { env: {} });
+  const web = JSON.parse(fs.readFileSync(path.join(path.dirname(root), 'nestled-template', 'apps/web/package.json'), 'utf8'));
+  assert.equal(web.dependencies['@nestledjs/access-control'], '0.0.3');
 });
 
 // --- excluded-file drift ------------------------------------------------------------------
